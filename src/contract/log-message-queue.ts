@@ -1,0 +1,8 @@
+export interface LogMessageQueue {
+  enqueue(msg: Error): boolean;
+  dequeue(): Error | undefined;
+  /** Returns a function that unsubscribes the callback. */
+  onEnqueue(cb: (msg: Error) => void): () => void;
+  /** Returns a function that unsubscribes the callback. */
+  onDequeue(cb: (msg: Error) => void): () => void;
+}

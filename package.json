@@ -1,13 +1,25 @@
 {
-  "name": "cf-infra-app",
+  "name": "@gunesis-game/pnpm-plugin-cf-infra",
+  "version": "0.1.0",
   "private": true,
+  "description": "Configures a project as a plugin for a root project that runs on Cloudflare",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gunesis-game/cf-infra-app.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=26 <27",
     "pnpm": ">=12 <13"
   },
   "scripts": {
-    "test": "node --test **/*.test.ts"
+    "test": "node --test **/*.test.ts",
+    "build": "node release.ts",
+    "release": "pnpm run test && pnpm run build && pnpm --dir dist publish"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
   },
   "packageManager": "pnpm@12.29.0"
 }
