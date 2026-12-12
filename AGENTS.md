@@ -9,3 +9,27 @@
 - **Native TypeScript only:** code runs through Node 26's built-in type stripping. **Never add `typescript`** or any other compiler/transpiler (`tsc`, `tsx`, `ts-node`, Babel, etc.) as a dependency.
 - Erasable syntax only: no `enum`, runtime `namespace`, parameter properties, `import =` aliases, decorators or `.tsx`. Use `import type` for types and `.ts` extensions in relative imports. ESM (`"type": "module"`).
 - Node does no type checking, so contracts are enforced with runtime validators and tests.
+
+## Coding rules(strict)
+
+- **ES6 classes with methods.** All logic lives in class methods; there are no free
+  functions, exported or not.
+- **One class per file.** A file exports exactly one class or one interface, nothing
+  else. Files live in `src/` and are named after their class in kebab-case.
+- **No `static`.** No static methods, fields or blocks. Constants and settings are
+  constructor parameters or instance fields.
+- **Dependency injection through constructors.** A class receives its collaborators and
+  settings in its constructor and stores them in `#private` fields. It does not create
+  its own collaborators.
+- **Private state uses `#fields`**, not the TypeScript `private` keyword.
+
+### Exceptions and clarifications
+
+- **`pnpmfile.ts` and `release.ts` are the only exceptions to the class rules.** pnpm requires
+  `pnpmfile.ts` at the package root, exporting `hooks`; `release.ts` starts the build. They only
+  create the classes and connect them; all logic belongs in `src/`.
+- **Interfaces for remote projects live in `src/contract/`**, one per file. They are written
+  to `config/` in the remote project.
+- **No exported type aliases.** Write the type where it is used, or make it an interface.
+- **Callbacks are allowed** in test files, where `node:test` needs them, and as small inline
+  callbacks inside methods, such as `.map(...)`.

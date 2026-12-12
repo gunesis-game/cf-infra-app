@@ -1,0 +1,89 @@
+import type { Applied } from './applied.ts';
+import type { AppliedRecord } from './applied-record.ts';
+import type { ContractFiles } from './contract-files.ts';
+import type { ImplementationFinder } from './implementation-finder.ts';
+import type { NpmrcSettings } from './npmrc-settings.ts';
+import type { PackageManifest } from './package-manifest.ts';
+import type { PackageRules } from './package-rules.ts';
+import type { WorkspaceSettings } from './workspace-settings.ts';
+
+/** Configures a remote project as a plugin for the root project. */
+export class PluginConfigurer {
+  readonly #contractFiles: ContractFiles;
+  readonly #workspace: WorkspaceSettings;
+  readonly #npmrc: NpmrcSettings;
+  readonly #manifest: PackageManifest;
+  readonly #finder: ImplementationFinder;
+  readonly #record: AppliedRecord;
+  readonly #rules: PackageRules;
+
+  constructor(
+    contractFiles: ContractFiles,
+    workspace: WorkspaceSettings,
+    npmrc: NpmrcSettings,
+    manifest: PackageManifest,
+    finder: ImplementationFinder,
+    record: AppliedRecord,
+    rules: PackageRules,
+  ) {
+    this.#contractFiles = contractFiles;
+    this.#workspace = workspace;
+    this.#npmrc = npmrc;
+    this.#manifest = manifest;
+    this.#finder = finder;
+    this.#record = record;
+    this.#rules = rules;
+  }
+
+  /** The pnpm hook. */
+  updateConfig(config: Record<string, unknown>): Record<string, unknown> {
+    const dir = config.rootProjectManifestDir ?? config.lockfileDir ?? config.dir;
+    if (typeof dir !== 'string') throw new Error('cf-infra-app: pnpm did not provide the project directory');
+    this.configure(dir, typeof config.workspaceDir === 'string' ? config.workspaceDir : dir);
+    // pnpm read the project's file before this hook ran, so this run needs the settings too.
+    return { ...config, ...this.#workspace.values() };
+  }
+
+  /**
+   * Applies this package to a new project, or cleans up and re-applies it to one that
+   * was configured before. Throws if the project breaks the plugin rules.
+   */
+  configure(dir: string, workspaceDir: string = dir): void {
+    const contract = this.#contractFiles.load();
+    const previous = this.#record.read(dir);
+    const next: Applied = {
+      files: this.#contractFiles.hashes(contract),
+      settings: this.#workspace.keys(),
+      npmrc: this.#npmrc.keys(),
+      fields: this.#manifest.fields(),
+    };
+
+    // Nothing is touched while the project holds interface changes that would be lost.
+    const problems = this.#contractFiles.check(dir, previous, next);
+    if (problems.length === 0) {
+      this.#workspace.apply(workspaceDir, this.#dropped(previous?.settings, next.settings));
+      this.#npmrc.apply(workspaceDir, this.#dropped(previous?.npmrc, next.npmrc));
+      this.#manifest.apply(dir, this.#dropped(previous?.fields, next.fields));
+      this.#contractFiles.apply(dir, contract, previous);
+      // Written last: if anything above fails, the next run still knows what to clean up.
+      this.#record.write(dir, next);
+    }
+    problems.push(...this.#exportImplementations(dir, contract, previous === undefined));
+    problems.push(...this.#rules.check(this.#manifest.read(dir)));
+    if (problems.length > 0) {
+      const list = problems.map((problem) => `  - ${problem}`).join('\n');
+      throw new Error(`cf-infra-app: this project is not a valid plugin:\n${list}`);
+    }
+  }
+
+  #exportImplementations(dir: string, contract: Map<string, string>, firstInstall: boolean): string[] {
+    const { problems, exports } = this.#finder.find(dir, contract);
+    if (problems.length === 0) this.#manifest.setExports(dir, exports);
+    // The classes cannot be written before the interfaces they implement exist.
+    return firstInstall && Object.keys(exports).length === 0 ? [] : problems;
+  }
+
+  #dropped(previous: string[] | undefined, next: string[]): string[] {
+    return previous?.filter((name) => !next.includes(name)) ?? [];
+  }
+}
