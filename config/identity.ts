@@ -1,5 +1,5 @@
 // configured node app needs to implement this
-interface Indentity
+interface Identity {
   readonly user: string;
   readonly email: string;
 }
