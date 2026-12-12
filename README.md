@@ -6,21 +6,27 @@ Configured projects contain no Cloudflare code and do not run by themselves. The
 
 ## Configure a project
 
-1. Copy this repository's `.npmrc` into the project, and give pnpm a GitHub token that can read packages. Keep the token in your user configuration, not in the project.
-2. Add this to the project's `pnpm-workspace.yaml`:
+Once per machine, tell pnpm where this package is. Also give it a GitHub token that can read packages, in your user configuration and never in a project.
 
-   ```yaml
-   minimumReleaseAgeExclude:
-     - '@gunesis-game/*'
-   ```
+```sh
+pnpm config set --location=global "@gunesis-game:registry" https://npm.pkg.github.com/
+```
 
-3. Install the plugin, which writes the interfaces to `config/`:
+Then, in each project:
+
+1. Install the plugin. pnpm refuses versions published less than a day ago until the project is configured.
 
    ```sh
-   pnpm add --config @gunesis-game/pnpm-plugin-cf-infra
+   pnpm add --config "@gunesis-game/pnpm-plugin-cf-infra"
    ```
 
-4. Implement `Bootstrap` in `src/`. Until you do, every later pnpm command fails.
+2. Let it configure the project. This writes the interfaces to `config/`, and updates `.npmrc`, `pnpm-workspace.yaml` and `package.json`:
+
+   ```sh
+   pnpm install
+   ```
+
+3. Implement `Bootstrap` in `src/`. Until you do, every later pnpm command fails.
 
    ```ts
    import type { Bootstrap } from '../config/bootstrap.ts';
@@ -41,12 +47,14 @@ Commit everything the plugin writes, including `config/cf-infra.json`. A later v
 
 This package is the authority for everything below, and applies it on every pnpm command. The rest of the project's files and settings are left alone.
 
+The registries and workspace settings are fixed. If a command-line option, environment variable or user setting would change one, such as `--registry`, the command fails. A plugin cannot act when pnpm does not run it, so this does not cover `--ignore-pnpmfile`, commands that only look up or run other packages, such as `pnpm view` and `pnpm dlx`, or installing this plugin itself with `pnpm add --config`.
+
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the classes in `src/` that implement an interface, for example `./bootstrap`. |
-| `pnpm-workspace.yaml` | Every setting in this repository's file |
-| `.npmrc` | Every setting in this repository's file. It must never contain a token. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the classes in `src/` that implement an interface, for example `./bootstrap`. Registries in `publishConfig` are removed. |
+| `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
+| `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
 pnpm fails with an explanation if the project:
 

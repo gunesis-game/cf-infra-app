@@ -10,11 +10,14 @@ export class WorkspaceSettings {
   readonly #files: TextFiles;
   readonly #sourceDir: string;
   readonly #fileName: string;
+  /** Settings a project must not have, because they would override this package's .npmrc. */
+  readonly #forbidden: string[];
 
-  constructor(files: TextFiles, sourceDir: string, fileName: string) {
+  constructor(files: TextFiles, sourceDir: string, fileName: string, forbidden: string[]) {
     this.#files = files;
     this.#sourceDir = sourceDir;
     this.#fileName = fileName;
+    this.#forbidden = forbidden;
   }
 
   keys(): string[] {
@@ -32,11 +35,12 @@ export class WorkspaceSettings {
     this.#files.write(path, this.merge(project, this.#authority(), dropped));
   }
 
-  /** Removes dropped settings, then replaces or adds each authority setting; the rest is kept as it is. */
+  /** Removes dropped and forbidden settings, then replaces or adds each authority setting; the rest is kept as it is. */
   merge(project: string, authority: string, dropped: string[] = []): string {
     const settings = new Map<string, string>();
     for (const { key, text } of this.#split(authority)) if (key !== undefined) settings.set(key, text);
-    const kept = this.#split(project).filter(({ key }) => key === undefined || !dropped.includes(key));
+    const removed = [...dropped, ...this.#forbidden].filter((key) => !settings.has(key));
+    const kept = this.#split(project).filter(({ key }) => key === undefined || !removed.includes(key));
     const merged = kept.map(({ key, text }) => {
       const replacement = key === undefined ? undefined : settings.get(key);
       if (key === undefined || replacement === undefined) return text;

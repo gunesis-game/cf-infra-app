@@ -21,14 +21,24 @@ export class PackageManifest {
     return JSON.parse(this.#files.read(join(dir, 'package.json')));
   }
 
-  /** Removes dropped fields, then replaces or adds each inherited field; the rest is kept as it is. */
+  /** Removes dropped fields and publish registries, then replaces or adds each inherited field; the rest is kept as it is. */
   apply(dir: string, dropped: string[]): void {
-    const kept = Object.entries(this.read(dir)).filter(([field]) => !dropped.includes(field));
+    const manifest = this.#withoutPublishRegistries(this.read(dir));
+    const kept = Object.entries(manifest).filter(([field]) => !dropped.includes(field));
     this.#write(dir, { ...Object.fromEntries(kept), ...this.#baseline() });
   }
 
   setExports(dir: string, exports: Record<string, string>): void {
     this.#write(dir, { ...this.read(dir), exports });
+  }
+
+  /** These would override the registries in .npmrc when the project is published. */
+  #withoutPublishRegistries(manifest: Record<string, any>): Record<string, any> {
+    const { publishConfig, ...rest } = manifest;
+    const entries = Object.entries(publishConfig ?? {});
+    const kept = entries.filter(([key]) => !/^(?:@[^:]+:)?registry$/.test(key));
+    if (kept.length === entries.length) return manifest;
+    return kept.length === 0 ? rest : { ...manifest, publishConfig: Object.fromEntries(kept) };
   }
 
   #baseline(): Record<string, unknown> {

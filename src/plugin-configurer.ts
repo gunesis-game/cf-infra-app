@@ -3,6 +3,7 @@ import type { AppliedRecord } from './applied-record.ts';
 import type { ContractFiles } from './contract-files.ts';
 import type { ImplementationFinder } from './implementation-finder.ts';
 import type { NpmrcSettings } from './npmrc-settings.ts';
+import type { OverrideChecker } from './override-checker.ts';
 import type { PackageManifest } from './package-manifest.ts';
 import type { PackageRules } from './package-rules.ts';
 import type { WorkspaceSettings } from './workspace-settings.ts';
@@ -16,6 +17,7 @@ export class PluginConfigurer {
   readonly #finder: ImplementationFinder;
   readonly #record: AppliedRecord;
   readonly #rules: PackageRules;
+  readonly #overrides: OverrideChecker;
 
   constructor(
     contractFiles: ContractFiles,
@@ -25,6 +27,7 @@ export class PluginConfigurer {
     finder: ImplementationFinder,
     record: AppliedRecord,
     rules: PackageRules,
+    overrides: OverrideChecker,
   ) {
     this.#contractFiles = contractFiles;
     this.#workspace = workspace;
@@ -33,15 +36,28 @@ export class PluginConfigurer {
     this.#finder = finder;
     this.#record = record;
     this.#rules = rules;
+    this.#overrides = overrides;
   }
 
   /** The pnpm hook. */
   updateConfig(config: Record<string, unknown>): Record<string, unknown> {
     const dir = config.rootProjectManifestDir ?? config.lockfileDir ?? config.dir;
     if (typeof dir !== 'string') throw new Error('cf-infra-app: pnpm did not provide the project directory');
+    const firstInstall = this.#record.read(dir) === undefined;
     this.configure(dir, typeof config.workspaceDir === 'string' ? config.workspaceDir : dir);
-    // pnpm read the project's file before this hook ran, so this run needs the settings too.
-    return { ...config, ...this.#workspace.values() };
+
+    const required = { ...this.#workspace.values(), ...this.#npmrc.registries() };
+    // A new project's own files differ by nature. After that, nothing may.
+    const overridden = firstInstall ? [] : this.#overrides.check(config, required);
+    if (overridden.length > 0) {
+      throw new Error(
+        `cf-infra-app: this command would not use the required ${overridden.join(', ')}. ` +
+        "The project's files have been corrected, so run it again. If it still fails, remove the command-line option, " +
+        'environment variable or user setting that changes this; it cannot be overridden',
+      );
+    }
+    // pnpm read the project's files before this hook ran, so this run needs the settings too.
+    return { ...config, ...required };
   }
 
   /**

@@ -10,6 +10,9 @@ export class NpmrcSettings {
   readonly #publishedName = 'npmrc';
   readonly #credential = /(?:^|:)(?:_auth|_authToken|_password|username|email|cert|key|certfile|keyfile|tokenHelper)$/i;
 
+  /** The default registry, or the registry of one scope. */
+  readonly #registry = /^(?:(@[^:]+):)?registry$/;
+
   constructor(files: TextFiles, sourceDir: string) {
     this.#files = files;
     this.#sourceDir = sourceDir;
@@ -17,6 +20,17 @@ export class NpmrcSettings {
 
   keys(): string[] {
     return [...this.#settings(this.text()).keys()];
+  }
+
+  /** The registries in the form pnpm passes to its hook; they replace every other one, whatever file set it. */
+  registries(): Record<string, unknown> {
+    // pnpm's own default, for when this package's .npmrc does not set one.
+    const registriesByScope: Record<string, string> = { default: 'https://registry.npmjs.org/' };
+    for (const [key, line] of this.#settings(this.text())) {
+      const match = this.#registry.exec(key);
+      if (match) registriesByScope[match[1] ?? 'default'] = this.#value(line).replace(/\/*$/, '/');
+    }
+    return { registry: registriesByScope.default, registriesByScope, registriesByPrefix: {} };
   }
 
   /** The text to publish. Throws if it would hand this package's credentials to every project. */
@@ -27,8 +41,7 @@ export class NpmrcSettings {
     if (path === undefined) throw new Error(`cf-infra-app: its own ${this.#fileName} is missing`);
     const text = this.#files.read(path);
     for (const [key, line] of this.#settings(text)) {
-      const value = line.slice(line.indexOf('=') + 1).trim();
-      if (this.#credential.test(key) && !/^(['"]?)\$\{\w+\}\1$/.test(value)) {
+      if (this.#credential.test(key) && !/^\$\{\w+\}$/.test(this.#value(line))) {
         throw new Error(`cf-infra-app: ${this.#fileName} must not contain the credential "${key}"; it is copied to every project`);
       }
     }
@@ -42,20 +55,23 @@ export class NpmrcSettings {
     this.#files.write(path, this.merge(project, this.text(), dropped));
   }
 
-  /** Removes dropped settings, then replaces or adds each authority setting; the rest, such as tokens, is kept as it is. */
+  /**
+   * Removes dropped settings and all other registries, then replaces or adds each authority setting.
+   * The rest, such as tokens, is kept as it is.
+   */
   merge(project: string, authority: string, dropped: string[] = []): string {
     const settings = this.#settings(authority);
     const pending = new Map(settings);
     const merged: string[] = [];
     for (const line of this.#lines(project)) {
       const key = this.#key(line);
-      if (key === undefined || (!settings.has(key) && !dropped.includes(key))) {
+      if (key === undefined || (!settings.has(key) && !dropped.includes(key) && !this.#registry.test(key))) {
         merged.push(line);
       } else if (pending.has(key)) {
         merged.push(pending.get(key) ?? '');
         pending.delete(key);
       }
-      // Otherwise it was dropped, or repeats a setting; the last one would win, so it cannot stay.
+      // Otherwise it was dropped, is another registry, or repeats a setting; the last one would win, so it cannot stay.
     }
     return [...merged, ...pending.values()].map((line) => `${line}\n`).join('');
   }
@@ -67,6 +83,10 @@ export class NpmrcSettings {
       if (key !== undefined) settings.set(key, line.trim());
     }
     return settings;
+  }
+
+  #value(line: string): string {
+    return line.slice(line.indexOf('=') + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
   }
 
   #lines(text: string): string[] {

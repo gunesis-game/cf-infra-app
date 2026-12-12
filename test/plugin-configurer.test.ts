@@ -6,7 +6,7 @@ import { TextFiles } from '../src/text-files.ts';
 import { WorkspaceSettings } from '../src/workspace-settings.ts';
 import { Fixtures } from './fixtures.ts';
 
-const workspace = new WorkspaceSettings(new TextFiles(), '', 'pnpm-workspace.yaml');
+const workspace = new WorkspaceSettings(new TextFiles(), '', 'pnpm-workspace.yaml', ['registries']);
 
 test('writes the interfaces and accepts a valid plugin repeatedly', async (t) => {
   const fixtures = new Fixtures(t);
@@ -33,11 +33,63 @@ test('applies the workspace settings to the current run and to the project file'
     blockExoticSubdeps: true,
     strictDepBuilds: true,
     allowBuilds: {},
+    registry: 'https://npm.pkg.github.com/gunesis-game/',
+    registriesByScope: { default: 'https://npm.pkg.github.com/gunesis-game/', '@gunesis-game': 'https://npm.pkg.github.com/' },
+    registriesByPrefix: {},
   });
   const written = readFileSync(path, 'utf8');
   assert.ok(written.startsWith('packages:\r\n  - lib\r\nminimumReleaseAge: 10080\r\n'));
   await fixtures.configure(rootProjectManifestDir);
   assert.equal(readFileSync(path, 'utf8'), written);
+});
+
+test('leaves the project no registry but this package\'s own', async (t) => {
+  const fixtures = new Fixtures(t);
+  const other = 'https://other.test/';
+  const dir = fixtures.project({ publishConfig: { registry: other, '@gunesis-game:registry': other, access: 'restricted' } });
+  const path = (name: string) => join(dir, name);
+  writeFileSync(path('.npmrc'), `@other:registry=${other}\nregistry=${other}\n//other.test/:_authToken=secret\n`);
+  writeFileSync(path('pnpm-workspace.yaml'), `registry: ${other}\npackages:\n  - lib\nregistries:\n  default: ${other}\n  '@other': ${other}\n"namedRegistries":\n  gh: ${other}\n`);
+  const config = await fixtures.configure(dir, undefined, {
+    registry: other,
+    registriesByScope: { default: other, '@other': other },
+    registriesByPrefix: { gh: other },
+  });
+  assert.ok(!JSON.stringify(config).includes(other));
+  for (const name of ['.npmrc', 'pnpm-workspace.yaml', 'package.json']) assert.ok(!readFileSync(path(name), 'utf8').includes(other), name);
+  assert.match(readFileSync(path('.npmrc'), 'utf8'), /^\/\/other\.test\/:_authToken=secret$/m);
+  assert.match(readFileSync(path('pnpm-workspace.yaml'), 'utf8'), /^packages:\n  - lib\nminimumReleaseAge: /);
+  assert.deepEqual(fixtures.manifest(dir).publishConfig, { access: 'restricted' });
+
+  const onlyRegistry = fixtures.project({ publishConfig: { registry: other } });
+  await fixtures.configure(onlyRegistry);
+  assert.equal(fixtures.manifest(onlyRegistry).publishConfig, undefined);
+});
+
+test('refuses a command that overrides its settings once the project is configured', async (t) => {
+  const fixtures = new Fixtures(t);
+  const dir = fixtures.project();
+  const { rootProjectManifestDir: _dir, ...required } = await fixtures.configure(dir) as Record<string, any>;
+  const jsr = { '@jsr': 'https://npm.jsr.io/' };
+  const scopes = required.registriesByScope;
+  await fixtures.configure(dir, undefined, { ...required, registriesByScope: { ...scopes, ...jsr }, registriesByPrefix: undefined });
+
+  const other = 'https://other.test/';
+  for (const override of [
+    { registry: other },
+    { registriesByScope: { ...scopes, default: other } },
+    { registriesByScope: { ...scopes, '@gunesis-game': other } },
+    { registriesByScope: { ...scopes, '@other': other } },
+    { registriesByScope: { ...scopes, '@jsr': other } },
+    { registriesByPrefix: { gh: other } },
+    { minimumReleaseAge: 0 },
+    { minimumReleaseAgeExclude: ['@gunesis-game/*', 'other'] },
+    { trustPolicy: 'off' },
+    { allowBuilds: { other: true } },
+  ]) {
+    const [name] = Object.keys(override);
+    await assert.rejects(fixtures.configure(dir, undefined, { ...required, ...override }), new RegExp(`would not use the required ${name}\\.`));
+  }
 });
 
 test('creates the workspace file when the project has none', async (t) => {
