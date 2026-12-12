@@ -28,3 +28,6 @@ jobs:
           install: false
       - run: pnpm run test
       - run: pnpm run build
+      # Publishing requires an unchanged checkout, so pnpm must not have changed or added a file.
+      - run: git diff --exit-code && test -z "$(git status --porcelain)"
+        shell: bash

@@ -57,3 +57,12 @@ for (const [name, text] of workflows) {
     for (const [, action] of text.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/, 'actions are pinned to a commit');
   });
 }
+
+test('publishing only starts by hand, from main', () => {
+  const text = files.read(join(workflowDir, 'publish.yml'));
+  assert.match(text, /^on:\n  workflow_dispatch:\n\n/m);
+  assert.match(text, /^    if: github\.ref == 'refs\/heads\/main'$/m);
+  for (const [name, other] of workflows) {
+    if (name !== 'publish.yml') assert.doesNotMatch(other, /packages: write|pnpm (?:run release|publish)/, name);
+  }
+});

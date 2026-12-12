@@ -71,4 +71,6 @@ pnpm run test
 pnpm run build
 ```
 
-`build` writes the publishable package to `dist/`. To publish it to GitHub Packages, raise `version` in `package.json`, commit, and run `pnpm run release` on `main`.
+`build` writes the publishable package to `dist/`.
+
+To publish to GitHub Packages, raise `version` in `package.json`, push to `main`, and start the **Publish** workflow from the repository's Actions page. It runs the tests first, and fails if that version already exists.
