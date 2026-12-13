@@ -17,11 +17,10 @@ for (const [name, code, expected] of [
   ['a.ts', 'enum Color { Red }', /cannot strip the types.*enum/],
   ['a.ts', 'class A { constructor(private x: number) {} }', /cannot strip the types/],
   ['a.ts', 'const = 1;', /cannot strip the types/],
-  ['a.cjs', 'module.exports = 1;', /CommonJS/],
-  ['a.cts', 'export = 1;', /CommonJS/],
+  ['a.cjs', "const { env } = require('cloudflare:workers');", /\.\/src\/a\.cjs: imports "cloudflare:workers"/],
+  ['a.cts', "const { env } = require( 'cloudflare:workers') as any;", /cloudflare:workers/],
+  ['a.ts', "import data from 'cloudflare:data' with { type: 'json' };", /cloudflare:data/],
   ['a.tsx', '', /JSX/],
-  ['a.ts', "import data from './data.json' with { type: 'json' };", /with attributes/],
-  ['a.ts', "await import('./data.json', { with: { type: 'json' } });", /with attributes/],
 ] as [string, string, RegExp][]) {
   test(`rejects code that the root cannot run: ${name} with ${code}`, async (t) => {
     const fixtures = new Fixtures(t);
@@ -36,6 +35,10 @@ for (const [name, code] of [
   ['a.ts', "import { join } from 'node:path';\nconst lazy = await import('./b.ts' );"],
   ['a.test.ts', "import 'cloudflare:test';"],
   ['data.json', '{}'],
+  ['a.cjs', "module.exports = require('node:path');"],
+  ['a.cts', "const path: unknown = require('node:path');\nmodule.exports = path;"],
+  ['a.ts', "import data from './data.json' with { type: 'json' };"],
+  ['a.ts', "await import('./data.json', { with: { type: 'json' } });"],
 ]) {
   test(`accepts ${name} with ${code}`, async (t) => {
     const fixtures = new Fixtures(t);

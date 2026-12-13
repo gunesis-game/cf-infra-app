@@ -43,7 +43,7 @@ Then, in each project:
 
 The root creates the class without arguments, and gives `handle` everything else. One instance handles many requests, also at the same time, and the root can create several or drop one at any moment, so do not keep anything in its fields that belongs to one request or must not be lost.
 
-Only use ES modules, in the project and in its dependencies: the root runs the files as they are, without a bundler. CommonJS and imports with attributes, such as JSON modules, do not work. The plugin checks `src/`, but not the dependencies.
+The root decides which module formats it accepts, in the project and in its dependencies, and may refuse an app when it builds it. The plugin does not check this.
 
 Commit everything the plugin writes, including `config/cf-infra.json`. A later version uses that file to clean up what it no longer needs.
 
@@ -65,7 +65,7 @@ pnpm fails with an explanation if the project:
 - has a `bin` entry or a `start` script
 - has no class that implements `Bootstrap`, or two
 - has a `Bootstrap` class whose constructor needs arguments, or exports anything else from its file
-- has code in `src/` that the root cannot run: `cloudflare:` imports, CommonJS, JSX, imports with attributes, or TypeScript that Node.js cannot strip, such as `enum`
+- has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
 - has edited or missing interface files
 - is `private`, or has no name or version
