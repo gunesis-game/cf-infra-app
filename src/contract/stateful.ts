@@ -23,10 +23,10 @@ export interface Stateful<Item> {
    *   PUT ?id=1     replaces an item
    *   DELETE ?id=1  removes an item
    *
-   * The status is 400 for an item that does not match the description, 403 if the state store refuses this user, 404
+   * The status is 400 for an item that does not match the description, 403 if the state keeper refuses this user, 404
    * for an unknown `id`, and 503 if the data cannot be reached now. `user` comes from `context.identity`.
    *
-   * The state store decides who may read, add, change or remove which item. The app can refuse a request before it
+   * The state keeper is the app that keeps the data of all apps. It decides who may read, add, change or remove which item. The app can refuse a request before it
    * hands it over.
    * An app that reads the body of the request first must read a clone, because a body can only be read once.
    * Items that an older version of the app stored may not match the description.

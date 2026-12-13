@@ -2,27 +2,36 @@ import type { Context } from './context.ts';
 import type { StateDescription } from './state-description.ts';
 
 /**
- * Keeps the data of all apps. An ordinary app never implements this: one package does, for every app of a root,
- * in a class of its own next to the one that implements `Bootstrap`.
+ * Brings the requests for the data of all apps to the one app that keeps it, the state keeper. An app that takes a
+ * `Stateful` wants to keep data; the app that takes a `StateStore` is the one that keeps it. Most apps never use this.
  *
- * The root creates the class itself, and gives its constructor `StateFolders` if it takes that, and nothing else.
- * The `Bootstrap` class of the package must not create it, and does not get it. A store must not depend on anything
- * else from the root, so that another root can use the same package with the same files.
+ * The root implements this, never the app: the author only declares what the app needs to keep data in its own way,
+ * in an exported interface without members of its own, in a file of `src/` other than the app's class:
  *
- * At most one instance exists at a time, because two would write to the same files. It can get many requests at the
- * same time, so keep nothing in fields that belongs to one request.
+ *   export interface Files extends StateStore<{ data: Folder; backup: Folder }> {}
+ *
+ * The author chooses the names, and may need nothing: `StateStore<{}>`. `Folder` is the only kind of need. The name
+ * of a need identifies it, so a renamed one gives an empty folder; the interface can be renamed safely.
+ * A package has at most one of these interfaces, and the constructor of its Bootstrap class takes it exactly once.
+ *
+ * How data is kept is the decision of the author. The root does not choose or know it, and never reads, changes or
+ * backs up the data. It can stop the app at any moment, also in the middle of a write, so write in a way that
+ * survives that: with a database made for it, or to a new file that is then renamed over the old one.
+ * At most one instance of the app exists at a time, so it is the only writer.
  */
-export interface StateStore {
+export interface StateStore<Needs> {
   /**
-   * Answers a request that an app handed over to a `Stateful` object, as described there, except for the status 503:
-   * the root answers that if it cannot reach the store.
+   * Returns which data the request is for, or undefined if it is for the app's own pages. Ask this first, because
+   * the URL of a request for data is one of the app that sent it, and says nothing here.
+   * Pass the same `context` that `handle` got, because it only answers for one that the root made, not for a copy.
    *
-   * The store checks items against `state.fields`, gives each item its `id`, takes `user` from `context.identity`, and
-   * keeps the data of every combination of `state.app` and `state.name` apart.
-   *
-   * The store decides what the user in `context.identity` may do, also from `state` and the data it has, and answers
-   * 403 if it refuses. A `GET` of all items can leave out those that the user may not see. The root has verified who
-   * the user is, but does not decide this.
+   * The app answers a request for data as described in `Stateful`, except for the status 503: the root answers that
+   * if it cannot reach the app. It checks items against `fields`, gives each its `id`, takes `user` from
+   * `context.identity`, and keeps the data of every combination of `app` and `name` apart.
+   * It decides what that user may do, and answers 403 if it refuses. A `GET` of all items can leave out those that
+   * the user may not see. The root has verified who the user is, but does not decide this.
    */
-  handle(context: Context, state: StateDescription): Promise<Response>;
+  describe(context: Context): StateDescription | undefined;
+  /** What the author declared, under the same names. The app has access to this, and to nothing else outside itself. */
+  readonly needs: Needs;
 }

@@ -6,104 +6,121 @@ import type { TestContext } from 'node:test';
 import { check, wiring } from '../pnpmfile.ts';
 import { Fixtures } from './fixtures.ts';
 
-const imports = `import type { Context } from '../config/context.ts';
+const imports = `import type { Folder } from '../config/folder.ts';
 import type { Mount } from '../config/mount.ts';
-import type { StateDescription } from '../config/state-description.ts';
-import type { StateFolders } from '../config/state-folders.ts';
 import type { StateStore } from '../config/state-store.ts';
+import type { Stateful } from '../config/stateful.ts';
 `;
-const members = 'async handle(context: Context, state: StateDescription) { return new Response(); }';
-const store = (parameters = 'folders: StateFolders', declaration = 'export class FileStore implements StateStore'): string =>
-  `${imports}${declaration} {\n  constructor(${parameters}) {}\n  ${members}\n}\n`;
+const store = (needs = '{ data: Folder; backup: Folder }', name = 'Files'): string => `${imports}export interface ${name} extends StateStore<${needs}> {}\n`;
+const app = (parameters = 'files: Files', more = ''): string => `import type { Bootstrap } from '../config/bootstrap.ts';
+${imports}import type { Files } from './files.ts';
+${more}export class FileStore implements Bootstrap {
+  constructor(${parameters}) {}
+  async handle() { return new Response(); }
+}
+`;
 
-const project = (t: TestContext, sources: Record<string, string>, entry?: string): string => {
+const project = (t: TestContext, sources: Record<string, string> = { 'files.ts': store() }, entry: string = app()): string => {
   const dir = new Fixtures(t).project({}, entry);
   for (const [name, text] of Object.entries(sources)) writeFileSync(join(dir, 'src', name), text);
   return dir;
 };
 
-for (const [source, takes] of [
-  [store(), ['StateFolders']],
-  [store(''), []],
-  [store().replace(/ {2}constructor.*\n/, ''), []],
-  [store('{ data, backup }: StateFolders'), ['StateFolders']],
-  [store('folders: Places').replace('{ StateFolders }', '{ StateFolders as Places }'), ['StateFolders']],
-  [store('folders: StateFolders', 'export default class FileStore extends Map<string, string> implements StateStore'), ['StateFolders']],
+for (const [needs, names] of [
+  ['{ data: Folder; backup: Folder }', ['data', 'backup']],
+  ['{}', []],
+  ['{\n  /** The: data; */\n  readonly data: Folder // , x\n  größe: Folder,\n}', ['data', 'größe']],
 ] as [string, string[]][]) {
-  test(`tells the root about the state store: ${source.slice(imports.length).split('\n  async')[0]}`, async (t) => {
+  test(`tells the root what the state keeper needs: ${JSON.stringify(needs)}`, async (t) => {
     const fixtures = new Fixtures(t);
-    const dir = project(t, { 'file-store.ts': source });
+    const dir = project(t, { 'files.ts': store(needs) });
     await fixtures.configure(dir);
     assert.deepEqual(check(dir), []);
-    assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts', './state-store': './src/file-store.ts' });
+    assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
     assert.deepEqual(wiring(dir), {
-      app: { name: 'App', file: 'src/app.ts', takes: [] },
+      app: { name: 'FileStore', file: 'src/app.ts', takes: ['Files'] },
       stateful: [],
-      stateStore: { name: 'FileStore', file: 'src/file-store.ts', takes },
+      stateStore: { name: 'Files', file: 'src/files.ts', needs: names.map((name) => ({ name, kind: 'Folder' })) },
     });
   });
 }
 
+test('the interfaces of the contract can be imported under another name', async (t) => {
+  const source = store('{ data: Place }').replace('{ Folder }', '{ Folder as Place }').replace('{ StateStore }', '{ StateStore as Keeper }').replace('extends StateStore', 'extends Keeper');
+  const dir = project(t, { 'files.ts': source });
+  await new Fixtures(t).configure(dir);
+  assert.deepEqual(wiring(dir).stateStore?.needs, [{ name: 'data', kind: 'Folder' }]);
+});
+
 for (const [source, expected] of [
-  [store('folders: StateFolders, mount: Mount'), /\.\/src\/file-store\.ts: FileStore cannot take "mount: Mount" in its constructor; a class that implements StateStore can only take StateFolders.*from config\/state-folders\.ts/],
-  [store('path: string'), /cannot take "path: string"/],
-  [store('folders?: StateFolders'), /cannot take "folders\?: StateFolders"/],
-  [store('a: StateFolders, b: StateFolders'), /FileStore takes StateFolders more than once/],
-  [store().replace('../config/state-folders.ts', './own.ts'), /cannot take "folders: StateFolders"/],
-  [store().replace('async handle', 'async answer'), /does not implement StateStore\.handle/],
-  [store().replace(/ {2}constructor.*\n/, '').replace('FileStore implements', 'FileStore extends Base implements'), /extends a class, so it needs a constructor of its own/],
-  [`${store()}export const x = 1;`, /"export const x = 1;" is not allowed/],
-  [store(undefined, 'class FileStore implements StateStore'), /\.\/src\/file-store\.ts: FileStore implements StateStore, so it must be exported, with "export class"/],
-  [`${store(undefined, 'class FileStore implements StateStore')}export { FileStore };`, /FileStore implements StateStore, so it must be exported, with "export class"/],
-  [store(undefined, 'export abstract class FileStore implements StateStore'), /so it must be exported, with "export class"/],
-  [`${store()}class Other implements StateStore { ${members} }`, /Other implements StateStore, so it must be exported/],
+  [store('{ data: Database }'), /\.\/src\/files\.ts: Files cannot need "data: Database"; it can only need Folder.*from config\/folder\.ts/],
+  [store('{ data: string }'), /cannot need "data: string"/],
+  [store('{ data: Mount }'), /cannot need "data: Mount"/],
+  [store('{ a: Folder; data?: Folder }'), /cannot need "data\?: Folder"/],
+  [store('{ data: Folder[] }'), /cannot need "data: Folder\[\]"/],
+  [store('{ data: Folder | undefined }'), /cannot need "data: Folder \| undefined"/],
+  [store("{ 'data': Folder }"), /cannot need "'data': Folder"/],
+  [store().replace('../config/folder.ts', './own.ts'), /cannot need "data: Folder"/],
+  [store('{ data: Folder; data: Folder }'), /Files has the need "data" more than once/],
+  [store('Folder'), /Files must describe what it needs between braces/],
+  [store().replace(/<.*>/, ''), /Files must describe what it needs between braces/],
+  [store().replace('export interface', 'interface'), /Files extends StateStore, so it must be exported/],
+  [store().replace('> {}', '> { x: 1 }'), /Files cannot have members of its own.*describe what it needs in StateStore/],
+  [store().replace('> {}', '>, Iterable<string> {}'), /Files can only extend StateStore/],
+  [store() + store('{}', 'Folder').slice(imports.length), /Folder extends StateStore, so it cannot have the name of an interface in config\//],
+  [`${store()}class Own implements StateStore<{}> {}`, /\.\/src\/files\.ts: Own cannot implement StateStore, because the root does; describe what the app needs to keep data/],
+  [`${store()}class Own implements Files {}`, /Own cannot implement Files, because the root does/],
+  [`${store()}export interface Other extends StateStore<{}> {}`, /Other extends StateStore, and so does Files in \.\/src\/files\.ts; a package can only have one/],
+  [`${store()}export interface Files extends Stateful<{ a: string }> {}`, /Files extends StateStore, but the one in \.\/src\/files\.ts extends Stateful; give each its own name/],
 ] as [string, RegExp][]) {
-  test(`rejects the state store: ${source.slice(imports.length).trim()}`, async (t) => {
-    const dir = project(t, { 'file-store.ts': source });
+  test(`rejects: ${source.slice(imports.length).trim()}`, async (t) => {
+    const dir = project(t, { 'files.ts': source });
     await assert.rejects(new Fixtures(t).configure(dir), expected);
     assert.throws(() => wiring(dir), expected);
   });
 }
 
-test('a package has at most one state store', async (t) => {
-  const dir = project(t, { 'a.ts': store(), 'b.ts': store() });
-  await assert.rejects(new Fixtures(t).configure(dir), /both \.\/src\/a\.ts and \.\/src\/b\.ts implement StateStore; a package can only have one/);
-});
-
-test('a state store still needs a Bootstrap', async (t) => {
-  const fixtures = new Fixtures(t);
-  const dir = project(t, { 'file-store.ts': store() }, '');
-  await fixtures.configure(dir);
-  await assert.rejects(fixtures.configure(dir), /no class in src\/ implements Bootstrap/);
-});
-
-test('one class cannot be both the app and the state store', async (t) => {
-  const entry = `import type { Bootstrap } from '../config/bootstrap.ts';\n${store('', 'export class App implements Bootstrap, StateStore')}`;
-  await assert.rejects(new Fixtures(t).configure(project(t, {}, entry)), /App cannot implement both Bootstrap and StateStore/);
-});
-
-for (const [type, file] of [['StateFolders', '../config/state-folders.ts'], ['FileStore', './file-store.ts']]) {
-  test(`an app cannot take ${type}`, async (t) => {
-    const fixtures = new Fixtures(t);
-    const entry = `import type { ${type} } from '${file}';\n${fixtures.plugin.replace('{\n', `{\n  constructor(it: ${type}) {}\n`)}`;
-    await assert.rejects(fixtures.configure(project(t, { 'file-store.ts': store() }, entry)), new RegExp(`App cannot take "it: ${type}"`));
+for (const [parameters, expected] of [
+  ['', /FileStore must take Files in its constructor, because Files extends StateStore/],
+  ['a: Files, b: Files', /FileStore takes Files more than once/],
+  ['files: Files, data: Folder', /FileStore cannot take "data: Folder"/],
+  ['files: StateStore<{ data: Folder }>', /FileStore cannot take "files: StateStore<\{ data: Folder \}>"/],
+] as [string, RegExp][]) {
+  test(`rejects the constructor parameters of the state keeper (${parameters})`, async (t) => {
+    await assert.rejects(new Fixtures(t).configure(project(t, undefined, app(parameters))), expected);
   });
 }
 
-test('the package of the state store can keep data like any app', async (t) => {
-  const fixtures = new Fixtures(t);
-  const notes = "import type { Stateful } from '../config/stateful.ts';\nexport interface Notes extends Stateful<{ text: string }> {}\n";
-  const entry = `import type { Notes } from './notes.ts';\n${fixtures.plugin.replace('{\n', '{\n  constructor(notes: Notes) {}\n')}`;
-  const dir = project(t, { 'file-store.ts': store(), 'notes.ts': notes }, entry);
-  await fixtures.configure(dir);
-  assert.deepEqual(wiring(dir).app.takes, ['Notes']);
-  assert.deepEqual(wiring(dir).stateStore?.takes, ['StateFolders']);
+test('a package has at most one interface that extends StateStore, also in other files', async (t) => {
+  const dir = project(t, { 'files.ts': store(), 'more.ts': store('{}', 'More') });
+  await assert.rejects(new Fixtures(t).configure(dir), /\.\/src\/more\.ts: More extends StateStore, and so does Files in \.\/src\/files\.ts/);
 });
 
-test('another StateStore, or one in a test, is the project\'s own business', async (t) => {
+test('the interface cannot be in the file of the app', async (t) => {
+  const entry = `${app().replace("import type { Files } from './files.ts';\n", '')}export interface Files extends StateStore<{}> {}\n`;
+  await assert.rejects(new Fixtures(t).configure(project(t, {}, entry)), /"export interface Files.*" is not allowed/);
+});
+
+test('rejects an app that implements StateStore itself, as in older versions', async (t) => {
+  const own = app('').replace('implements Bootstrap', 'implements Bootstrap, StateStore');
+  await assert.rejects(new Fixtures(t).configure(project(t, {}, own)), /FileStore cannot implement StateStore, because the root does/);
+});
+
+test('the state keeper can take what any app can', async (t) => {
+  const notes = `${imports}export interface Notes extends Stateful<{ text: string }> {}\n`;
+  const dir = project(t, { 'files.ts': store(), 'notes.ts': notes }, app('mount: Mount, files: Files, notes: Notes', "import type { Notes } from './notes.ts';\n"));
+  await new Fixtures(t).configure(dir);
+  assert.deepEqual(wiring(dir).app.takes, ['Mount', 'Files', 'Notes']);
+  assert.deepEqual(wiring(dir).stateful.map(({ name }) => name), ['Notes']);
+  assert.equal(wiring(dir).stateStore?.name, 'Files');
+});
+
+test('another StateStore, or a stand-in in a test, is the project\'s own business', async (t) => {
   const fixtures = new Fixtures(t);
-  const dir = project(t, { 'mine.ts': store().replace('../config/state-store.ts', './own.ts'), 'fake.test.ts': store() });
+  const dir = project(t, {
+    'mine.ts': `${store('Date').replace('../config/state-store.ts', './own.ts')}class Own implements StateStore {}\n`,
+    'fake.test.ts': `${imports}class Fake implements StateStore<{}> {}\n`,
+  }, fixtures.plugin);
   await fixtures.configure(dir);
   assert.equal('stateStore' in wiring(dir), false);
-  assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
 });

@@ -77,12 +77,12 @@ Then, in each project:
 
 The root creates the app and passes the data to its constructor; there is nothing to configure. The constructor:
 
-- takes every interface that extends `Stateful`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
+- takes every interface that extends `Stateful`, or [`StateStore`](#state-keeper), exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
 - names the interface itself as the type, `orders: Orders`, imported from the file that declares it
 
 What belongs to one request goes to `handle`, in one object that is described in `config/context.ts`.
 
-One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and it is the same for every instance.
+One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and it is the same for every instance. The one exception is the [state keeper](#state-keeper), which has at most one instance at a time.
 
 ### Data
 
@@ -98,55 +98,74 @@ The description of an item has only text (`string`), numbers, booleans, lists of
 | `PUT ?id=1` | Replaces an item |
 | `DELETE ?id=1` | Removes an item |
 
-An item that does not match the description gets `400`, and an unknown `id` gets `404`. `403` means that the state store refuses this user, so expect it for every request. `503` means that the data cannot be reached now.
+An item that does not match the description gets `400`, and an unknown `id` gets `404`. `403` means that the state keeper refuses this user, so expect it for every request. `503` means that the data cannot be reached now.
 
-- **The [state store](#state-store) decides who may read, add, change or remove which item.** Its rules can depend on stored data, such as "only the user who added an item may change it". An app cannot tell the store about rules of its own, but it can refuse a request before it hands it over, for example because of who is asking.
+- **The [state keeper](#state-keeper) decides who may read, add, change or remove which item.** Its rules can depend on stored data, such as "only the user who added an item may change it". An app cannot tell the state keeper about rules of its own, but it can refuse a request before it hands it over, for example because of who is asking.
 - To look at the body of a request before handing it over, read a clone, `context.request.clone()`, because a body can only be read once.
 - The name of the interface identifies its data, so a renamed one starts empty.
 - A new version of an app can find items that an older version stored, which may not match its description.
 
-### State store
+### State keeper
 
-The data of all apps is kept by one package, the state store. Most projects are not it, and skip this section. A state store is a package like any other, with a `Bootstrap` and a `pathUrl`, that also has a class in `src/` that implements `StateStore`, in a file of its own. That class is all that makes it the state store.
+The data of all apps is kept by one app, the state keeper. Most projects are not it, and skip this section. An app that takes a `Stateful` wants to keep data; the app that takes a `StateStore` is the one that keeps it. That is all that makes it the state keeper. It is otherwise an app like any other, with a `Bootstrap`, a `pathUrl`, and pages of its own if it wants them.
+
+`StateStore` only brings the requests. How the data is kept, in JSON files, SQLite or anything else, is the decision of the author. Because an app cannot reach anything outside itself unless the root lets it, the author declares what it needs for that:
+
+```ts
+// src/files.ts
+import type { Folder } from '../config/folder.ts';
+import type { StateStore } from '../config/state-store.ts';
+
+export interface Files extends StateStore<{ data: Folder; backup: Folder }> {}
+```
+
+`data` and `backup` are names that this author chose. Another one could need one folder, or nothing: `StateStore<{}>`. `Folder` is the only kind of need. A package can have one such interface.
 
 ```ts
 // src/file-store.ts
+import type { Bootstrap } from '../config/bootstrap.ts';
 import type { Context } from '../config/context.ts';
-import type { StateDescription } from '../config/state-description.ts';
-import type { StateFolders } from '../config/state-folders.ts';
-import type { StateStore } from '../config/state-store.ts';
+import type { Files } from './files.ts';
 
-export class FileStore implements StateStore {
-  readonly #folders: StateFolders;
+export class FileStore implements Bootstrap {
+  readonly #files: Files;
 
-  constructor(folders: StateFolders) {
-    this.#folders = folders;
+  constructor(files: Files) {
+    this.#files = files;
   }
 
-  async handle(context: Context, state: StateDescription): Promise<Response> {
-    // Answer the request for an item of state.name of state.app, with files in this.#folders.data.
+  async handle(context: Context): Promise<Response> {
+    const state = this.#files.describe(context);
+    if (state === undefined) return new Response('A page of the state keeper itself');
+    // Answer the request for an item of state.name of state.app, with files in this.#files.needs.data.path.
   }
 }
 ```
 
-The store:
+Call `describe` first, with the same `context` that `handle` got and not a copy. The URL of a request for data is the one that the other app got, so it says nothing about what to do.
 
-- answers as described under [Data](#data), except for `503`, which the root answers if it cannot reach the store
+The state keeper:
+
+- answers requests for data as described under [Data](#data), except for `503`, which the root answers if it cannot reach the state keeper
 - checks items against `state.fields`, adds `id`, and takes `user` from `context.identity`
 - decides what that user may do, from `context.identity`, `state` and its own data, and answers `403` if it refuses. A `GET` of all items can leave out those that the user may not see
 - keeps the data of every combination of `state.app` and `state.name` apart
-- keeps its files in `folders.data`, where they still are after a restart and for the next version
-- writes copies that can be restored to `folders.backup`, and can restore them. That can be a synchronised folder, so it never keeps files there that are in use
+- can read what its earlier versions wrote
+- makes backups, and can restore them
 
-The root creates the class. Its constructor takes `StateFolders` or nothing. Do not use anything else of the root, so that another root can use the same package with the same files. At most one instance exists at a time, because two would write to the same files, but it can get many requests at the same time.
+**Only the state keeper reads and writes the data.** The root makes sure that each folder exists, and is the same one after a restart and for the next version. It never looks at what is in it, so nothing is checked, moved or backed up unless the state keeper does it.
 
-The `Bootstrap` class of the package is an ordinary app: it can have many instances, which may run somewhere else. So it must not create the store, and cannot take it in its constructor.
+**It must survive a sudden stop.** It can be stopped at any moment, also in the middle of a write, for example when the computer shuts down. So use a database that is made for that, or write a new file and then rename it over the old one.
 
-Moving data from one state store to a different one is not covered, because each decides its own file format.
+A need is identified by its own name. Renaming `data` gives an empty folder, while renaming the interface `Files` loses nothing.
+
+At most one instance exists at a time, also while a new version is deployed, so it can use a mechanism that allows only one writer. It can still get many requests at the same time. Its own pages are answered by that same instance.
+
+Moving data from one state keeper to a different one is not covered, because each decides its own file format.
 
 ### Addresses
 
-`mount.pathUrl` is the app's real address, with the declared path and the root's host. Use it to build links: `new URL('list', mount.pathUrl)`. `request.url` is the real URL too, including the path, and the app only gets requests below its path. Do not store or hard-code the host, because the root may choose another one in a later deployment.
+`mount.pathUrl` is the app's real address, with the declared path and the root's host. Use it to build links: `new URL('list', mount.pathUrl)`. `request.url` is the real URL too, including the path, and the app only gets requests below its path, apart from the requests for data that the state keeper gets. Do not store or hard-code the host, because the root may choose another one in a later deployment.
 
 The root decides which module formats it accepts, in the project and in its dependencies, and may refuse an app when it builds it. The plugin does not check this.
 
@@ -161,7 +180,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, and the one that implements `StateStore` if there is one; the root finds the description of the data itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the interfaces that extend `Stateful` or `StateStore` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -170,10 +189,10 @@ pnpm fails with an explanation if the project:
 - has a `bin` entry or a `start` script
 - has no class that implements `Bootstrap`, or two
 - has a `Bootstrap` class whose constructor breaks the rules above, or that extends another class without a constructor of its own
-- has two classes that implement `StateStore`, or one that is not exported with `export class`, that also implements `Bootstrap`, or whose constructor takes anything but `StateFolders`
-- exports anything else from the file of the `Bootstrap` or `StateStore` class
-- has an interface that extends `Stateful` and is not exported with `export interface`, has members of its own, extends anything else, describes its items in another way than above, or has the name of another such interface or of one in `config/`
-- has a class that implements `Stateful`, or an interface that extends it. Tests (`*.test.ts`) may have one, as a stand-in
+- exports anything else from the file of the `Bootstrap` class
+- has an interface that extends `Stateful` or `StateStore` and is not exported with `export interface`, has members of its own, extends anything else, describes its items or needs in another way than above, or has the name of another such interface or of one in `config/`
+- has two interfaces that extend `StateStore`
+- has a class that implements `Stateful` or `StateStore`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
@@ -191,7 +210,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app implements `Bootstrap`, and one package, the [state store](#state-store), also implements `StateStore`. The root implements all other interfaces, including `Stateful`. An app may have its own classes that implement those, except `Stateful`, for example to wrap the logger, but the root never sees them.
+An app only implements `Bootstrap`. The root implements all other interfaces, including `Stateful` and `StateStore`. An app may have its own classes that implement those, except these two, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -208,26 +227,36 @@ wiring('/path/to/lobby');
 //   }],
 // }
 
-wiring('/path/to/state-store').stateStore;
-// { name: 'FileStore', file: 'src/file-store.ts', takes: ['StateFolders'] }
+wiring('/path/to/state-keeper');
+// {
+//   app: { name: 'FileStore', file: 'src/file-store.ts', takes: ['Files'] },
+//   stateful: [],
+//   stateStore: {
+//     name: 'Files',
+//     file: 'src/files.ts',
+//     needs: [{ name: 'data', kind: 'Folder' }, { name: 'backup', kind: 'Folder' }],
+//   },
+// }
 ```
 
-`takes` lists what to pass to the constructor: `Mount` or the names of interfaces in `stateful` for an app, and `StateFolders` for the state store. Packages that are not the state store have no `stateStore`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful` and `stateStore`. Only the state keeper has a `stateStore`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
-The root may create any number of instances of any app, also at the same time, and send a request to any of them. If `stateful` is not empty, the root:
+The root may create any number of instances of any app except the state keeper, also at the same time, and send a request to any of them. If `stateful` is not empty, the root:
 
 - creates an object for each interface, and passes them to the constructor
-- lets the `handle` of that object pass the request on to the `handle` of the state store, with a `StateDescription`: the name of the app's package, and the `name` and `fields` from `wiring`. It never takes these from the request
-- answers `503` if there is no state store or it cannot be reached
-- lets every instance of the app reach the same state store
-- passes on the `Identity` it verified, and the answer of the store, including a `403`. It never decides what a user may do with the data
+- lets the `handle` of that object pass the request on to the `handle` of the state keeper, and remembers for that `context` the `StateDescription`: the name of the app's package, and the `name` and `fields` from `wiring`. It never takes these from the request
+- answers `503` if there is no state keeper or it cannot be reached
+- lets every instance of the app reach the same state keeper
+- passes on the `Identity` it verified, and the answer of the state keeper, including a `403`. It never decides what a user may do with the data
 
-There is one state store for all apps. The root:
+There is one state keeper for all apps. The root:
 
 - finds it by `stateStore` in the `wiring` of the packages it installs. If two have that, it reports both, and does not choose
-- creates that class itself, apart from the `Bootstrap` class of the package, and makes sure that at most one instance exists at a time, also while it deploys a new version
-- gives it the same `data` and `backup` folders every time
-- decides where the store runs and how requests reach it
+- makes sure that at most one instance exists at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
+- passes an object for that interface to the constructor. Its `describe` returns the description that the root remembered for a `context`, and `undefined` for any other, so nobody can imitate a request of another app
+- gives it in `needs` what `stateStore.needs` lists, under the same names. For a `Folder` that is the path of a folder that exists, the same one for that name after a restart and for the next version, and that no other app can reach
+- never reads, writes, checks, moves or backs up what is in a folder, and does not delete it when the app is updated or removed
+- decides where the state keeper runs, where its folders are, and how requests reach it
 
 The root also decides how apps are deployed, together or separately, within these limits:
 
