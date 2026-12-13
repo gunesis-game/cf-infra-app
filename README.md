@@ -26,7 +26,7 @@ Then, in each project:
    pnpm install
    ```
 
-3. Declare in `package.json` where the app is mounted. Until you have done this and the next step, every later pnpm command fails.
+3. Declare in `package.json` where the app is mounted. Until you have done this and step 5, every later pnpm command fails.
 
    ```json
    "cfInfra": {
@@ -38,62 +38,72 @@ Then, in each project:
 
    Keep the `contract` that the plugin wrote there. To change the path, publish a new version.
 
-4. Implement `Bootstrap` in `src/`.
+4. If the app keeps data, describe it in `src/`. The root stores it; the app has no code for that. An app can describe any number of kinds of data.
+
+   ```ts
+   // src/orders.ts
+   import type { Stateful } from '../config/stateful.ts';
+
+   export interface Orders extends Stateful<{ product: string }> {}
+   ```
+
+5. Implement `Bootstrap` in a class in `src/`. It decides who answers a request.
 
    ```ts
    // src/app.ts
    import type { Bootstrap } from '../config/bootstrap.ts';
    import type { Context } from '../config/context.ts';
-   import type { Players } from './players.ts';
+   import type { Mount } from '../config/mount.ts';
+   import type { Orders } from './orders.ts';
 
    export class App implements Bootstrap {
-     readonly #players: Players;
+     readonly #mount: Mount;
+     readonly #orders: Orders;
 
-     constructor(players: Players) {
-       this.#players = players;
+     constructor(mount: Mount, orders: Orders) {
+       this.#mount = mount;
+       this.#orders = orders;
      }
 
-     async handle({ identity }: Context): Promise<Response> {
-       this.#players.seen(identity.user);
-       return Response.json({ online: this.#players.count });
+     async handle(context: Context): Promise<Response> {
+       const ordersUrl = new URL('orders', this.#mount.pathUrl);
+       if (new URL(context.request.url).pathname === ordersUrl.pathname) {
+         return this.#orders.handle(context);
+       }
+       return new Response(`Welcome ${context.identity.email}`);
      }
    }
    ```
 
-5. If the app keeps data, implement `Stateful` in a class for it. An app can have any number of them.
+The root creates the app and passes the data to its constructor; there is nothing to configure. The constructor:
 
-   ```ts
-   // src/players.ts
-   import type { Stateful } from '../config/stateful.ts';
+- takes every interface that extends `Stateful`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
+- names the interface itself as the type, `orders: Orders`, imported from the file that declares it
 
-   export class Players implements Stateful {
-     #lastSeen = new Map<string, number>();
+What belongs to one request goes to `handle`, in one object that is described in `config/context.ts`.
 
-     seen(user: string): void { this.#lastSeen.set(user, Date.now()); }
-     get count(): number { return this.#lastSeen.size; }
+One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace the instance at any moment, and only the data in its `Stateful` objects is kept.
 
-     save(): unknown { return this.#lastSeen; }
-     restore(saved: unknown): void { this.#lastSeen = saved as Map<string, number>; }
-   }
-   ```
+### Data
 
-The root creates these classes and passes them to the constructor of the `Bootstrap` class; there is nothing to configure. That constructor:
+The description of an item has only text (`string`), numbers, booleans, lists of those (`string[]`), and optional fields (`note?: string`). It cannot have the fields `id` and `user`, because the root adds those.
 
-- takes every class that implements `Stateful`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
-- names the class itself as the type, `players: Players`, imported from the file that declares it
+`handle` of a `Stateful` object looks at the method and at `id` in the query, never at the path, so an app can use any path for it. Items are sent and returned as JSON.
 
-The constructor of a `Stateful` class can only take `Mount`. What belongs to one request goes to `handle`, in one object that is described in `config/context.ts`.
+| Request | Answer |
+|---|---|
+| `GET` | All items, each with its `id` and the `user` who added it |
+| `GET ?id=1` | One item |
+| `POST` | Adds an item |
+| `PUT ?id=1` | Replaces an item |
+| `DELETE ?id=1` | Removes an item |
 
-One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can create several instances of an app without `Stateful` classes, or drop one at any moment. An app with them has one instance at a time.
+An item that does not match the description gets `400`, and an unknown `id` gets `404`. `503` means that the data cannot be reached now.
 
-### What `Stateful` keeps
-
-The app decides what its data looks like. The root decides where and when it is saved, and restores it in a new instance, for example for a new version of the app.
-
-- **The last changes can be lost.** After a failure, the restored data can be older than the last request, or missing. The app is not told when something is saved, so do not tell a user that it is.
-- `save` returns plain data, as `structuredClone` can copy it, and all of it has to fit in memory.
-- The root can save whenever a request waits for something. Make changes that belong together without an `await` in between.
-- A new version must be able to read what an older version saved. The name of the class identifies its data, so a renamed class starts empty.
+- **Any user of the app can change or remove any item.** The app can refuse a request before it hands it over, for example because of who is asking. It cannot have rules that depend on stored data, such as "only the person who ordered may cancel".
+- To look at the body of a request before handing it over, read a clone, `context.request.clone()`, because a body can only be read once.
+- The name of the interface identifies its data, so a renamed one starts empty.
+- A new version of an app can find items that an older version stored, which may not match its description.
 
 ### Addresses
 
@@ -112,7 +122,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the `Stateful` classes itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the description of the data itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -120,9 +130,10 @@ pnpm fails with an explanation if the project:
 
 - has a `bin` entry or a `start` script
 - has no class that implements `Bootstrap`, or two
-- has a constructor that breaks the rules above, or a class that implements `Bootstrap` or `Stateful` and extends another class without a constructor of its own
-- exports anything else from a file with a class that implements `Bootstrap` or `Stateful`
-- has a `Stateful` class that is not exported, also implements `Bootstrap`, or has the name of another such class or of an interface in `config/`
+- has a `Bootstrap` class whose constructor breaks the rules above, or that extends another class without a constructor of its own
+- exports anything else from the file of the `Bootstrap` class
+- has an interface that extends `Stateful` and is not exported with `export interface`, has members of its own, extends anything else, describes its items in another way than above, or has the name of another such interface or of one in `config/`
+- has a class that implements `Stateful`, or an interface that extends it. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
@@ -140,28 +151,32 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app implements `Bootstrap` and `Stateful`. The root implements all other interfaces. An app may have its own classes that implement those, for example to wrap the logger, but the root never sees them.
+An app implements `Bootstrap`. The root implements all other interfaces, including `Stateful`. An app may have its own classes that implement those, except `Stateful`, for example to wrap the logger, but the root never sees them.
 
-The root creates the app's classes. The types in their constructors are gone when the code runs, so `wiring` reads the published source, without running it, and returns the classes in the order to create them:
+The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
 ```ts
 import { wiring } from '@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 
 wiring('/path/to/lobby');
-// [
-//   { name: 'Players', file: 'src/players.ts', takes: [] },
-//   { name: 'App', file: 'src/app.ts', takes: ['Players'] },
-// ]
+// {
+//   app: { name: 'App', file: 'src/app.ts', takes: ['Mount', 'Orders'] },
+//   stateful: [{
+//     name: 'Orders',
+//     file: 'src/orders.ts',
+//     fields: [{ name: 'product', type: 'string', list: false, optional: false }],
+//   }],
+// }
 ```
 
-Each class is the only export of its file. `takes` lists what to pass to the constructor: `Mount`, or a class from earlier in the list. Use it after `check`; it throws an error if the classes have problems. Only the `Bootstrap` class is in the package's `exports`, so load the others by their path.
+`takes` lists what to pass to the constructor: `Mount`, or the names of interfaces in `stateful`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
-An app is stateful if that list has more than one class. For a stateful app, the root:
+An app is stateful if `stateful` is not empty. For a stateful app, the root:
 
-- runs one instance at a time, and sends every request to it
-- creates every `Stateful` class, calls `restore` on those that have saved data, and only then creates the `Bootstrap` class
-- decides when to save, calls `save` on all `Stateful` objects together, without waiting in between, and copies what they return at once
-- keeps the data of each class under the name of the class
+- creates an object for each interface, whose `handle` answers as described under [Data](#data), and passes them to the constructor
+- checks items against `fields`, adds `id`, and takes `user` from `context.identity`, never from the request
+- keeps the data under the name of the app and the name of the interface, so that it is there for the next version
+- runs one instance of the app at a time, and sends every request to it
 
 The root also decides how apps are deployed, together or separately, within these limits:
 

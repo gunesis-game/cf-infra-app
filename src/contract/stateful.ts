@@ -1,27 +1,34 @@
+import type { Context } from './context.ts';
+
 /**
- * Implemented by a class that holds data an app keeps between requests. An app may have any number of them.
- * This is how an app keeps all its data: it decides what the data looks like and how it is read and changed,
- * and the root decides where and when it is saved.
+ * Data that an app keeps between requests. The root implements this, never the app: an author only describes
+ * one item, in an exported interface without members of its own, in a file of `src/` other than the app's class:
  *
- * The root creates these classes, never the app, and passes them to the constructor of the app's Bootstrap class.
- * Their own constructors may only take `Mount`. The name of the class identifies its saved data, so a renamed class
- * starts empty.
+ *   export interface Orders extends Stateful<{ product: string }> {}
  *
- * Saved data can be older than the last request, or missing, after a failure. The app is not told when it was saved,
- * so never promise a user that something is stored. All data has to fit in memory. Timers and open connections are lost.
+ * An item has only text, numbers, booleans, lists of those (`string[]`), and optional fields (`note?: string`).
+ * It cannot have fields called `id` or `user`, because the root adds those.
+ *
+ * An app may have any number of these interfaces. The root passes an instance of each to the constructor of the
+ * app's Bootstrap class. The name of the interface identifies its data, so a renamed one starts empty.
  */
-export interface Stateful {
+export interface Stateful<Item> {
   /**
-   * Returns everything needed to carry on in a new instance, as plain data: what `structuredClone` can copy,
-   * without class instances or functions. The root copies it at once, so it may be the object the class itself uses.
+   * Answers the request. It looks at the method and at `id` in the query, never at the path, so an app can use
+   * any path for it. Items are sent and returned as JSON.
    *
-   * The root saves all Stateful objects of an app together. It can do so whenever a request waits for something,
-   * so make changes that belong together without an `await` in between.
+   *   GET           all items, each with its `id` and the `user` who added it
+   *   GET ?id=1     one item
+   *   POST          adds an item
+   *   PUT ?id=1     replaces an item
+   *   DELETE ?id=1  removes an item
+   *
+   * The status is 400 for an item that does not match the description, 404 for an unknown `id`, and 503 if the data
+   * cannot be reached now. `user` comes from `context.identity`.
+   *
+   * Any user can change or remove any item, unless the app refuses the request before it hands it over.
+   * An app that reads the body of the request first must read a clone, because a body can only be read once.
+   * Items that an older version of the app stored may not match the description.
    */
-  save(): unknown;
-  /**
-   * Called once, before the app is created, if there is saved data. An older version of the app may have saved it,
-   * so this must be able to read that too. It is not asynchronous, and neither is `save`.
-   */
-  restore(saved: unknown): void;
+  handle(context: Context): Promise<Response>;
 }

@@ -15,7 +15,7 @@ export class InterfaceReader {
     for (const [file, source] of contract) {
       const code = this.#masker.maskLiterals(source);
       const top = this.#masker.maskNested(code);
-      for (const match of top.matchAll(/\bexport\s+interface\s+(\w+)(?:\s+extends\s+([^{]+))?\s*\{/g)) {
+      for (const match of top.matchAll(/\bexport\s+interface\s+(\w+)(?:<[^>]*>)?(?:\s+extends\s+([^{]+))?\s*\{/g)) {
         const open = match.index + match[0].length;
         const body = this.#masker.maskNested(code.slice(open, top.indexOf('}', open)));
         const members = [...body.matchAll(/(?:^|;)\s*(?:readonly\s+)?(\w+)\s*[(:<]/g)].map((member) => member[1]);

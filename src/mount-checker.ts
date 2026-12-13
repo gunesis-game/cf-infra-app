@@ -33,8 +33,8 @@ export class MountChecker {
     return problems;
   }
 
-  /** Apps declared this before the classes that implement Stateful said it. */
+  /** Apps declared this before their interfaces that extend Stateful said it. */
   #checkState(value: unknown): string[] {
-    return value === undefined ? [] : ['is no longer used; remove it, because the classes that implement Stateful say it'];
+    return value === undefined ? [] : ['is no longer used; remove it, because the interfaces that extend Stateful say it'];
   }
 }

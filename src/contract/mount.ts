@@ -17,9 +17,9 @@ export interface Mount {
   /**
    * 'stateless': any request may reach a new instance, so nothing in memory is kept.
    * 'stateful':  every request reaches the same instance. The root can replace it, and then carries over
-   *              what the app's `Stateful` classes save.
-   * The root fills this in. It is always 'stateful' for an app with `Stateful` classes. An app without them
-   * may be run either way, but none of its memory is ever saved.
+   *              the data of its `Stateful` objects, but nothing else.
+   * The root fills this in. It is always 'stateful' for an app that takes `Stateful` objects. An app without them
+   * may be run either way. The memory of an app is never saved.
    */
   readonly state: 'stateless' | 'stateful';
 }
