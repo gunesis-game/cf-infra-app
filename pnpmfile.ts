@@ -40,6 +40,7 @@ const marker = 'cfInfra';
 /** The interface that apps implement, and the ones that the root passes to their constructors. */
 const entryInterface = 'Bootstrap';
 const statefulInterface = 'Stateful';
+const hydrationInterface = 'Hydration';
 const storeInterface = 'StateStore';
 const mountInterface = 'Mount';
 /** What the app that keeps the data of all apps can need for that. */
@@ -62,9 +63,10 @@ const finder = new ImplementationFinder(
     new ItemReader(['id', 'user']),
     new NeedReader(needKinds),
     statefulInterface,
+    hydrationInterface,
     storeInterface,
   ),
-  new WiringChecker(contractDir, statefulInterface, storeInterface, mountInterface),
+  new WiringChecker(contractDir, statefulInterface, hydrationInterface, storeInterface, mountInterface),
   contractDir,
   sourceDir,
   entryInterface,
@@ -93,7 +95,8 @@ export const check = (dir: string): string[] => checker.check(dir);
 
 /**
  * For the root: returns the class of the published package that it has to create, what its constructor takes, the data
- * that is kept for the app, and what the app needs if it keeps the data of all apps. It reads the source without running it, and throws an error if it finds problems.
+ * that is kept for the app and brought back to it, and what the app needs if it keeps the data of all apps. It reads
+ * the source without running it, and throws an error if it finds problems.
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 

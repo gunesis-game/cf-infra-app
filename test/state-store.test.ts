@@ -40,6 +40,7 @@ for (const [needs, names] of [
     assert.deepEqual(wiring(dir), {
       app: { name: 'FileStore', file: 'src/app.ts', takes: ['Files'] },
       stateful: [],
+      hydration: [],
       stateStore: { name: 'Files', file: 'src/files.ts', needs: names.map((name) => ({ name, kind: 'Folder' })) },
     });
   });

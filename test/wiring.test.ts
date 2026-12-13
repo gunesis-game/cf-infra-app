@@ -41,6 +41,7 @@ test('tells the root what to create, and what the data looks like', async (t) =>
       { name: 'Rooms', file: 'src/deep/rooms.ts', fields: [{ name: 'size', type: 'number', list: false, optional: true }] },
       { name: 'Orders', file: 'src/orders.ts', fields: [product] },
     ],
+    hydration: [],
   });
   assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
 });
@@ -49,7 +50,7 @@ test('an app without data only has its Bootstrap', async (t) => {
   const fixtures = new Fixtures(t);
   const dir = fixtures.project();
   await fixtures.configure(dir);
-  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, stateful: [] });
+  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, stateful: [], hydration: [] });
 });
 
 for (const [item, expected] of [

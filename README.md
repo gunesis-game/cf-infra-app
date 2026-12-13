@@ -77,7 +77,7 @@ Then, in each project:
 
 The root creates the app and passes the data to its constructor; there is nothing to configure. The constructor:
 
-- takes every interface that extends `Stateful`, or [`StateStore`](#state-keeper), exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
+- takes every interface that extends `Stateful`, [`Hydration`](#saved-data-in-the-apps-own-code) or [`StateStore`](#state-keeper), exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
 - names the interface itself as the type, `orders: Orders`, imported from the file that declares it
 
 What belongs to one request goes to `handle`, in one object that is described in `config/context.ts`.
@@ -92,7 +92,7 @@ The description of an item has only text (`string`), numbers, booleans, lists of
 
 | Request | Answer |
 |---|---|
-| `GET` | All items that the user may see, each with its `id` and the `user` who added it |
+| `GET` | All items that the user may see, each with its `id` and the `user` who added it, both text |
 | `GET ?id=1` | One item |
 | `POST` | Adds an item |
 | `PUT ?id=1` | Replaces an item |
@@ -104,6 +104,32 @@ An item that does not match the description gets `400`, and an unknown `id` gets
 - To look at the body of a request before handing it over, read a clone, `context.request.clone()`, because a body can only be read once.
 - The name of the interface identifies its data, so a renamed one starts empty.
 - A new version of an app can find items that an older version stored, which may not match its description.
+
+### Saved data in the app's own code
+
+A `Stateful` object answers whoever sent the request. If the app itself needs the saved items, for example to continue where it was before a restart, declare that too:
+
+```ts
+// src/saved-orders.ts
+import type { Hydration } from '../config/hydration.ts';
+import type { Orders } from './orders.ts';
+
+export interface SavedOrders extends Hydration<Orders> {}
+```
+
+The constructor takes it like the rest, `savedOrders: SavedOrders`, and `handle` returns the items:
+
+```ts
+const orders = await this.#savedOrders.handle(context);
+return new Response(`You can see ${orders.length} orders, the first for ${orders[0]?.product ?? 'nothing'}`);
+```
+
+- These are all items that the user may see, each with its `id` and `user`, the same ones as a `GET` without `id` gives.
+- Pass the same `context` that the app's `handle` got, not a copy. Only who the user is matters. The method, URL and body of the request do not, and the body is not read, so the same `context` can still go to a `Stateful` object.
+- Ask again for every request, instead of keeping the items in a field. Another user may see other items, and another instance may have changed them. So the app does not need to know whether it was restarted.
+- **An empty list means that there are no items. If they could not be brought back, `handle` throws an error**, also if the state keeper refuses this user. Do not start again with empty data then, because the items may still exist. If the app does not catch the error, the root answers `403` if the state keeper refused, and otherwise `503`.
+- Each interface that extends `Stateful` can have one of these, and needs none if the app only hands requests over.
+- Saving works as before, with the request that the app got. There is no way yet to save something that the app works out itself.
 
 ### State keeper
 
@@ -142,7 +168,7 @@ export class FileStore implements Bootstrap {
 }
 ```
 
-Call `describe` first, with the same `context` that `handle` got and not a copy. The URL of a request for data is the one that the other app got, so it says nothing about what to do.
+Call `describe` first, with the same `context` that `handle` got and not a copy. The URL of a request for data is the one that the other app got, so its path says nothing about what to do. If `Hydration` asks for all items, that is an ordinary `GET`.
 
 The state keeper:
 
@@ -180,7 +206,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the interfaces that extend `Stateful` or `StateStore` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the interfaces that extend `Stateful`, `Hydration` or `StateStore` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -190,9 +216,10 @@ pnpm fails with an explanation if the project:
 - has no class that implements `Bootstrap`, or two
 - has a `Bootstrap` class whose constructor breaks the rules above, or that extends another class without a constructor of its own
 - exports anything else from the file of the `Bootstrap` class
-- has an interface that extends `Stateful` or `StateStore` and is not exported with `export interface`, has members of its own, extends anything else, describes its items or needs in another way than above, or has the name of another such interface or of one in `config/`
+- has an interface that extends `Stateful`, `Hydration` or `StateStore` and is not exported with `export interface`, has members of its own, extends anything else, describes its items or needs in another way than above, or has the name of another such interface or of one in `config/`
+- has an interface that extends `Hydration` and does not name one interface of the same package that extends `Stateful`, or two that name the same one
 - has two interfaces that extend `StateStore`
-- has a class that implements `Stateful` or `StateStore`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
+- has a class that implements `Stateful`, `Hydration` or `StateStore`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
@@ -210,7 +237,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app only implements `Bootstrap`. The root implements all other interfaces, including `Stateful` and `StateStore`. An app may have its own classes that implement those, except these two, for example to wrap the logger, but the root never sees them.
+An app only implements `Bootstrap`. The root implements all other interfaces, including `Stateful`, `Hydration` and `StateStore`. An app may have its own classes that implement those, except these three, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -219,18 +246,20 @@ import { wiring } from '@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 
 wiring('/path/to/lobby');
 // {
-//   app: { name: 'App', file: 'src/app.ts', takes: ['Mount', 'Orders'] },
+//   app: { name: 'App', file: 'src/app.ts', takes: ['Mount', 'Orders', 'SavedOrders'] },
 //   stateful: [{
 //     name: 'Orders',
 //     file: 'src/orders.ts',
 //     fields: [{ name: 'product', type: 'string', list: false, optional: false }],
 //   }],
+//   hydration: [{ name: 'SavedOrders', file: 'src/saved-orders.ts', stateful: 'Orders' }],
 // }
 
 wiring('/path/to/state-keeper');
 // {
 //   app: { name: 'FileStore', file: 'src/file-store.ts', takes: ['Files'] },
 //   stateful: [],
+//   hydration: [],
 //   stateStore: {
 //     name: 'Files',
 //     file: 'src/files.ts',
@@ -239,7 +268,7 @@ wiring('/path/to/state-keeper');
 // }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful` and `stateStore`. Only the state keeper has a `stateStore`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful`, `hydration` and `stateStore`. Only the state keeper has a `stateStore`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
 The root may create any number of instances of any app except the state keeper, also at the same time, and send a request to any of them. If `stateful` is not empty, the root:
 
@@ -248,6 +277,15 @@ The root may create any number of instances of any app except the state keeper, 
 - answers `503` if there is no state keeper or it cannot be reached
 - lets every instance of the app reach the same state keeper
 - passes on the `Identity` it verified, and the answer of the state keeper, including a `403`. It never decides what a user may do with the data
+
+For each interface in `hydration`, the root also creates an object and passes it to the constructor. Its `handle` only transports the items. The root:
+
+- sends the state keeper a new `GET` request, with the URL of the app's request without its query, and without its headers and body. It leaves the app's request unread
+- makes a `Context` for that with the `Identity` it verified, and remembers for it the `StateDescription` of the interface that `stateful` names. It refuses a `context` that it did not make itself, so an app cannot ask as another user
+- returns the items of a `200` as the state keeper gave them. It never chooses, checks, changes or keeps them
+- throws an error for anything else, and if there is no state keeper or it cannot be reached. If the app does not catch that, the root answers `403` if the state keeper refused, and otherwise `503`
+
+So `StateStore` and the state keeper need nothing for this.
 
 There is one state keeper for all apps. The root:
 

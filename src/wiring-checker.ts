@@ -1,4 +1,5 @@
 import type { ConstructorParameter } from './constructor-parameter.ts';
+import type { DeclaredHydration } from './declared-hydration.ts';
 import type { FoundClass } from './found-class.ts';
 import type { FoundData } from './found-data.ts';
 import type { FoundStore } from './found-store.ts';
@@ -11,49 +12,83 @@ import type { Wiring } from './wiring.ts';
 export class WiringChecker {
   readonly #contractDir: string;
   readonly #statefulInterface: string;
+  readonly #hydrationInterface: string;
   readonly #storeInterface: string;
   readonly #mountInterface: string;
 
-  constructor(contractDir: string, statefulInterface: string, storeInterface: string, mountInterface: string) {
+  constructor(contractDir: string, statefulInterface: string, hydrationInterface: string, storeInterface: string, mountInterface: string) {
     this.#contractDir = contractDir;
     this.#statefulInterface = statefulInterface;
+    this.#hydrationInterface = hydrationInterface;
     this.#storeInterface = storeInterface;
     this.#mountInterface = mountInterface;
   }
 
   /** Takes the file of every interface of the contract, because the app's own interfaces must have other names. */
-  check(entries: FoundClass[], classes: ImplementingClass[], data: FoundData[], stores: FoundStore[], contract: Map<string, string>): string[] {
-    const own = this.#own(data, stores);
+  check(
+    entries: FoundClass[],
+    classes: ImplementingClass[],
+    data: FoundData[],
+    hydrations: DeclaredHydration[],
+    stores: FoundStore[],
+    contract: Map<string, string>,
+  ): string[] {
+    const own = this.#own(data, hydrations, stores);
     return [
       ...own.flatMap((found, index) => this.#checkName(found, own.slice(0, index), contract).map((problem) => `./${found.file}: ${problem}`)),
+      ...hydrations.flatMap((found, index) => this.#checkHydration(found, hydrations.slice(0, index), data).map((problem) => `./${found.file}: ${problem}`)),
       ...stores.slice(1).map(({ name, file }) => `./${file}: ${name} extends ${this.#storeInterface}, and so does ${stores[0].name} in ./${stores[0].file}; a package can only have one`),
       ...entries.flatMap((entry) => this.#checkParameters(entry, own, contract).map((problem) => `./${entry.file}: ${problem}`)),
       ...this.#checkClasses(classes, own, contract),
     ];
   }
 
-  wire(entry: FoundClass, data: FoundData[], stores: FoundStore[], contract: Map<string, string>): Wiring {
-    const own = this.#own(data, stores);
+  wire(entry: FoundClass, data: FoundData[], hydrations: DeclaredHydration[], stores: FoundStore[], contract: Map<string, string>): Wiring {
+    const own = this.#own(data, hydrations, stores);
     const takes = entry.parameters.flatMap((parameter) => this.#resolve(parameter.type, own, contract) ?? []);
     const app = { name: entry.name, file: entry.file, takes };
-    return { app, stateful: data, ...(stores.length > 0 && { stateStore: stores[0] }) };
+    const hydration = hydrations.flatMap((found) => {
+      const stateful = this.#source(found, data)?.name;
+      return stateful === undefined ? [] : [{ name: found.name, file: found.file, stateful }];
+    });
+    return { app, stateful: data, hydration, ...(stores.length > 0 && { stateStore: stores[0] }) };
   }
 
-  #own(data: FoundData[], stores: FoundStore[]): RootInterface[] {
+  /** Returns the data that an interface brings back, if the app has it. */
+  #source({ stateful }: DeclaredHydration, data: FoundData[]): FoundData | undefined {
+    return data.find(({ name, file }) => name === stateful?.name && file === stateful.file);
+  }
+
+  #checkHydration(found: DeclaredHydration, earlier: DeclaredHydration[], data: FoundData[]): string[] {
+    const source = this.#source(found, data);
+    if (source === undefined) {
+      return [`${found.name} cannot bring back "${found.text}"; it must name one interface of this package that extends ${this.#statefulInterface}, ` +
+        `such as "${this.#hydrationInterface}<Orders>", imported from the file that declares it`];
+    }
+    const other = earlier.find((hydration) => this.#source(hydration, data) === source);
+    return other === undefined ? [] : [`${found.name} brings back ${source.name}, and so does ${other.name} in ./${other.file}; one is enough`];
+  }
+
+  #own(data: FoundData[], hydrations: DeclaredHydration[], stores: FoundStore[]): RootInterface[] {
     return [
       ...data.map(({ name, file }) => ({ name, file, parent: this.#statefulInterface })),
+      ...hydrations.map(({ name, file }) => ({ name, file, parent: this.#hydrationInterface })),
       ...stores.map(({ name, file }) => ({ name, file, parent: this.#storeInterface })),
     ];
   }
 
   /** Reports classes that implement what only the root may implement. */
   #checkClasses(classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>): string[] {
-    const parents = [this.#statefulInterface, this.#storeInterface].map((name) => ({ name, file: contract.get(name), parent: name }));
+    const instead = new Map([
+      [this.#statefulInterface, 'describe the data'],
+      [this.#hydrationInterface, 'name the data to bring back'],
+      [this.#storeInterface, 'describe what the app needs to keep data'],
+    ]);
+    const parents = [...instead.keys()].map((name) => ({ name, file: contract.get(name), parent: name }));
     return classes.flatMap(({ name, file, implemented }) => implemented.flatMap((type) => {
       const reserved = [...parents, ...own].find((other) => other.file === type.file && other.name === type.name);
       if (reserved === undefined) return [];
-      const described = reserved.parent === this.#storeInterface ? 'what the app needs to keep data' : 'the data';
-      return [`./${file}: ${name || 'a class'} cannot implement ${type.name}, because the root does; describe ${described} in an interface that extends ${reserved.parent}`];
+      return [`./${file}: ${name || 'a class'} cannot implement ${type.name}, because the root does; ${instead.get(reserved.parent)} in an interface that extends ${reserved.parent}`];
     }));
   }
 
@@ -83,7 +118,7 @@ export class WiringChecker {
   }
 
   #refusal({ name }: FoundClass, { text }: ConstructorParameter): string {
-    return `${name} cannot take "${text}" in its constructor; it can only take ${this.#mountInterface} and interfaces that extend ${this.#statefulInterface} or ${this.#storeInterface}, ` +
+    return `${name} cannot take "${text}" in its constructor; it can only take ${this.#mountInterface} and interfaces that extend ${this.#statefulInterface}, ${this.#hydrationInterface} or ${this.#storeInterface}, ` +
       'written as a name and a type, such as "orders: Orders", with the type imported from the file that declares it';
   }
 

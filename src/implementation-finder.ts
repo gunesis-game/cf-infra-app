@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { DataReader } from './data-reader.ts';
+import type { DeclaredHydration } from './declared-hydration.ts';
 import type { EntryChecker } from './entry-checker.ts';
 import type { ExportsReport } from './exports-report.ts';
 import type { FoundClass } from './found-class.ts';
@@ -55,6 +56,7 @@ export class ImplementationFinder {
     const problems: string[] = [];
     const entries: FoundClass[] = [];
     const data: FoundData[] = [];
+    const hydrations: DeclaredHydration[] = [];
     const stores: FoundStore[] = [];
     const classes: ImplementingClass[] = [];
     let found: string | undefined;
@@ -66,18 +68,19 @@ export class ImplementationFinder {
       problems.push(...[...report.problems, ...kept.problems].map((problem) => `${path}: ${problem}`));
       entries.push(...report.classes);
       data.push(...kept.data);
+      hydrations.push(...kept.hydrations);
       stores.push(...kept.stores);
       classes.push(...kept.classes);
       if (report.classes.length === 0) continue;
       if (found !== undefined) problems.push(`both ${found} and ${path} implement ${this.#entryInterface}; the root needs exactly one`);
       found = path;
     }
-    problems.push(...this.#wiringChecker.check(entries, classes, data, stores, contractFiles));
+    problems.push(...this.#wiringChecker.check(entries, classes, data, hydrations, stores, contractFiles));
     if (found === undefined) {
       problems.push(`no class in ${this.#sourceDir}/ implements ${this.#entryInterface}`);
       return { problems, exports: {}, wiring: undefined };
     }
-    const wiring = this.#wiringChecker.wire(entries[0], data, stores, contractFiles);
+    const wiring = this.#wiringChecker.wire(entries[0], data, hydrations, stores, contractFiles);
     return { problems, exports: { [this.#subpath(entry.file)]: found }, wiring };
   }
 
