@@ -9,9 +9,7 @@ import { Fixtures } from './fixtures.ts';
 const mount = new MountChecker('cfInfra');
 
 for (const pathUrl of ['https://app.invalid/', 'https://app.invalid/notes/', 'http://Real.example:8080/a/b%20c/', 'https://[::1]/a/']) {
-  for (const state of ['stateless', 'stateful']) {
-    test(`accepts ${pathUrl} as ${state}`, () => assert.deepEqual(mount.check({ pathUrl, state }), []));
-  }
+  test(`accepts ${pathUrl}`, () => assert.deepEqual(mount.check({ pathUrl }), []));
 }
 
 for (const [pathUrl, expected] of [
@@ -37,22 +35,17 @@ for (const [pathUrl, expected] of [
   ['https://app.invalid\\notes/', /would become "\/notes\/"/],
 ] as [unknown, RegExp][]) {
   test(`rejects the path ${JSON.stringify(pathUrl)}`, () => {
-    const problems = mount.check({ pathUrl, state: 'stateless' });
+    const problems = mount.check({ pathUrl });
     assert.equal(problems.length, 1);
     assert.match(problems[0], expected);
   });
 }
 
-for (const [state, expected] of [
-  [undefined, /state" in package\.json is missing; declare "stateless" or "stateful"/],
-  ['Stateful', /is not "stateless" or "stateful"/],
-  [['stateful'], /is not "stateless" or "stateful"/],
-  [null, /is not "stateless" or "stateful"/],
-] as [unknown, RegExp][]) {
-  test(`rejects the state ${JSON.stringify(state)}`, () => {
+for (const state of ['stateless', 'stateful', null]) {
+  test(`rejects the state ${state} of older versions`, () => {
     const problems = mount.check({ pathUrl: 'https://app.invalid/', state });
     assert.equal(problems.length, 1);
-    assert.match(problems[0], expected);
+    assert.match(problems[0], /cfInfra\.state" in package\.json is no longer used; remove it/);
   });
 }
 
@@ -60,7 +53,7 @@ test('requires the declaration after the first install, and keeps it', async (t)
   const fixtures = new Fixtures(t);
   const dir = fixtures.project({ cfInfra: undefined });
   await fixtures.configure(dir);
-  await assert.rejects(fixtures.configure(dir), /pathUrl" in package\.json is missing[^]*state" in package\.json is missing/);
+  await assert.rejects(fixtures.configure(dir), /pathUrl" in package\.json is missing/);
   const path = join(dir, 'package.json');
   writeFileSync(path, JSON.stringify({ ...fixtures.manifest(dir), cfInfra: fixtures.declaration }));
   await fixtures.configure(dir);

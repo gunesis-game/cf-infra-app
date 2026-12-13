@@ -48,26 +48,6 @@ for (const [name, code] of [
   });
 }
 
-for (const [parameters, accepted] of [
-  ['', true],
-  ['name = "x"', true],
-  ['name?: string', true],
-  ['...names: string[]', true],
-  ['cache: Map<string, Map<string, number>> = new Map(), { a }: { a?: string } = {},', true],
-  ['make: () => Map<string, number> = () => new Map()', true],
-  ['name: string', false],
-  ['name = "x", other: string', false],
-  ['{ name }: { name: string }', false],
-  ['make: () => string', false],
-] as [string, boolean][]) {
-  test(`${accepted ? 'accepts' : 'rejects'} the constructor parameters (${parameters})`, async (t) => {
-    const fixtures = new Fixtures(t);
-    const configured = fixtures.configure(fixtures.project({}, fixtures.plugin.replace('{\n', `{\n  constructor(${parameters}) { }\n`)));
-    if (accepted) await configured;
-    else await assert.rejects(configured, /constructor that needs arguments/);
-  });
-}
-
 for (const [files, expected] of [
   [undefined, ['src', 'config']],
   [['dist'], ['src', 'config', 'dist']],

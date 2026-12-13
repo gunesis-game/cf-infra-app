@@ -9,9 +9,9 @@ export class Fixtures {
   readonly #test: TestContext;
   readonly #packageDir = join(import.meta.dirname, '..');
   readonly bootstrapImport = `import type { Bootstrap } from '../config/bootstrap.ts';\n`;
-  readonly declaration = { pathUrl: 'https://app.invalid/demo/', state: 'stateless' };
+  readonly declaration = { pathUrl: 'https://app.invalid/demo/' };
   readonly plugin = `${this.bootstrapImport}export class App implements Bootstrap {
-  async handle({ request, kv }) { return new Response('export const x = {'); }
+  async handle({ request }) { return new Response('export const x = {'); }
 }
 `;
 

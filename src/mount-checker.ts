@@ -1,7 +1,6 @@
-/** Checks what an app declares about where it is mounted: its path, and whether it needs to keep its memory. */
+/** Checks what an app declares about where it is mounted: its path. */
 export class MountChecker {
   readonly #field: string;
-  readonly #states = ['stateless', 'stateful'];
 
   /** Takes the package.json field that holds the declaration, for the explanations. */
   constructor(field: string) {
@@ -34,9 +33,8 @@ export class MountChecker {
     return problems;
   }
 
+  /** Apps declared this before the classes that implement Stateful said it. */
   #checkState(value: unknown): string[] {
-    const allowed = this.#states.map((state) => `"${state}"`).join(' or ');
-    if (value === undefined) return [`is missing; declare ${allowed}`];
-    return this.#states.includes(value as string) ? [] : [`is not ${allowed}`];
+    return value === undefined ? [] : ['is no longer used; remove it, because the classes that implement Stateful say it'];
   }
 }
