@@ -82,7 +82,7 @@ The root creates the app and passes the data to its constructor; there is nothin
 
 What belongs to one request goes to `handle`, in one object that is described in `config/context.ts`.
 
-One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace the instance at any moment, and only the data in its `Stateful` objects is kept.
+One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and it is the same for every instance.
 
 ### Data
 
@@ -171,18 +171,17 @@ wiring('/path/to/lobby');
 
 `takes` lists what to pass to the constructor: `Mount`, or the names of interfaces in `stateful`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
-An app is stateful if `stateful` is not empty. For a stateful app, the root:
+The root may create any number of instances of any app, also at the same time, and send a request to any of them. If `stateful` is not empty, the root:
 
 - creates an object for each interface, whose `handle` answers as described under [Data](#data), and passes them to the constructor
 - checks items against `fields`, adds `id`, and takes `user` from `context.identity`, never from the request
 - keeps the data under the name of the app and the name of the interface, so that it is there for the next version
-- runs one instance of the app at a time, and sends every request to it
+- lets every instance of the app reach the same data
 
 The root also decides how apps are deployed, together or separately, within these limits:
 
-- It may run a stateless app as `stateful`. It must refuse to deploy a stateful app as `stateless`, and fills in `state` in `Mount` to match.
 - It uses the path in `pathUrl` as it is, on the host it chooses, or refuses to deploy the app, for example because another app already has that path on the same host. It only gives the app requests below that path.
-- It creates the `Mount` once, when the app is deployed. The values cannot be changed afterwards: assigning, adding, replacing or deleting a property throws an error, and `pathUrl` gives a new `URL` each time it is read.
+- It decides the values in `Mount` when the app is deployed, and they are the same for every instance. They cannot be changed afterwards: assigning, adding, replacing or deleting a property throws an error, and `pathUrl` gives a new `URL` each time it is read.
 
 A published app has `cfInfra.contract` in its `package.json`: the version of this package that configured it. To check a published package, give `check` its folder. It returns a list of problems, which is empty if the package complies. It reads the package as it was published, and does not change or run it.
 

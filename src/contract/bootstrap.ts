@@ -6,8 +6,9 @@ import type { Context } from './context.ts';
  * `Stateful`, each exactly once, and `Mount` if it wants that. The order is free, and it can take nothing else.
  *
  * One instance handles many requests, also at the same time, so keep nothing in fields that belongs to one request.
- * The root can replace the instance at any moment, and nothing in its fields is carried over. Only what is in its
- * `Stateful` objects is kept. An app without those is stateless, and the root may create several instances of it.
+ * The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of
+ * them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and
+ * it is the same for every instance.
  */
 export interface Bootstrap {
   /** Answers the request, or hands it over to the `handle` of a `Stateful` object. */

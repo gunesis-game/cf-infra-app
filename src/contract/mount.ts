@@ -1,5 +1,5 @@
 /**
- * Where an app is deployed, and what it can rely on there. A constructor that wants it takes it as a parameter.
+ * Where an app is deployed. A constructor that wants it takes it as a parameter.
  * Set once, when the app is deployed, and unchangeable while it runs, by the app and by the root.
  * Only a new version of the app can declare something else.
  *
@@ -14,12 +14,4 @@ export interface Mount {
    * The root must return a new URL each time this is read, because even a frozen URL can be modified.
    */
   readonly pathUrl: URL;
-  /**
-   * 'stateless': any request may reach a new instance, so nothing in memory is kept.
-   * 'stateful':  every request reaches the same instance. The root can replace it, and then carries over
-   *              the data of its `Stateful` objects, but nothing else.
-   * The root fills this in. It is always 'stateful' for an app that takes `Stateful` objects. An app without them
-   * may be run either way. The memory of an app is never saved.
-   */
-  readonly state: 'stateless' | 'stateful';
 }
