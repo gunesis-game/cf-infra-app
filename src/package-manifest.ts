@@ -6,7 +6,7 @@ export class PackageManifest {
   readonly #files: TextFiles;
   readonly #sourceDir: string;
   readonly #inherited: string[];
-  /** The field that says which contract version a project was configured for. */
+  /** The field that says which contract version a project was configured for. The author declares the mount in it too. */
   readonly #marker: string;
 
   constructor(files: TextFiles, sourceDir: string, inherited: string[], marker: string) {
@@ -24,9 +24,10 @@ export class PackageManifest {
     return this.read(this.#sourceDir).version;
   }
 
-  /** The contract version in a project's package.json, if it has one. */
-  marker(manifest: Record<string, any>): unknown {
-    return manifest[this.#marker]?.contract;
+  /** What a project's package.json has in the marker field: the contract version, and what the author declared. */
+  marker(manifest: Record<string, any>): Record<string, unknown> {
+    const marker = manifest[this.#marker];
+    return typeof marker === 'object' && marker !== null && !Array.isArray(marker) ? marker : {};
   }
 
   read(dir: string): Record<string, any> {
@@ -41,7 +42,7 @@ export class PackageManifest {
     const manifest = this.#withoutPublishRegistries(this.read(dir));
     const kept = Object.entries(manifest).filter(([field]) => !dropped.includes(field));
     const publishConfig = { ...manifest.publishConfig, access: this.#access() };
-    this.#write(dir, { ...Object.fromEntries(kept), ...this.#baseline(), publishConfig });
+    this.#write(dir, { ...Object.fromEntries(kept), ...this.#baseline(this.marker(manifest)), publishConfig });
   }
 
   set(dir: string, fields: Record<string, unknown>): void {
@@ -66,12 +67,12 @@ export class PackageManifest {
     return access;
   }
 
-  #baseline(): Record<string, unknown> {
+  #baseline(marker: Record<string, unknown>): Record<string, unknown> {
     const own = this.read(this.#sourceDir);
     // pnpm leaves packageManager out when it packs, which must not go unnoticed in a published version.
     const missing = this.#inherited.filter((field) => own[field] === undefined);
     if (missing.length > 0) throw new Error(`cf-infra-app: its own package.json has no ${missing.join(', ')}`);
-    return { ...Object.fromEntries(this.#inherited.map((field) => [field, own[field]])), [this.#marker]: { contract: own.version } };
+    return { ...Object.fromEntries(this.#inherited.map((field) => [field, own[field]])), [this.#marker]: { ...marker, contract: own.version } };
   }
 
   /** Keeps the project's indentation, and its exact text when no value changes. */

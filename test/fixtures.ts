@@ -9,6 +9,7 @@ export class Fixtures {
   readonly #test: TestContext;
   readonly #packageDir = join(import.meta.dirname, '..');
   readonly bootstrapImport = `import type { Bootstrap } from '../config/bootstrap.ts';\n`;
+  readonly declaration = { pathUrl: 'https://app.invalid/demo/', state: 'stateless' };
   readonly plugin = `${this.bootstrapImport}export class App implements Bootstrap {
   async handle({ request, kv }) { return new Response('export const x = {'); }
 }
@@ -20,7 +21,7 @@ export class Fixtures {
 
   project(manifest: object = {}, entry: string = this.plugin): string {
     const dir = this.temporaryDir();
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0', ...manifest }));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'demo', version: '1.0.0', cfInfra: this.declaration, ...manifest }));
     mkdirSync(join(dir, 'src'));
     if (entry) writeFileSync(join(dir, 'src/app.ts'), entry);
     return dir;

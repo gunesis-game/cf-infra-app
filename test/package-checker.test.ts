@@ -52,6 +52,7 @@ for (const [fields, expected] of [
   [{ bin: './src/app.ts' }, /"bin"/],
   [{ cfInfra: undefined }, /does not say which contract version/],
   [{ cfInfra: { contract: '99.0.0' } }, /was made for contract 99\.0\.0/],
+  [{ cfInfra: 'x' }, /does not say which contract version/],
 ] as [object, RegExp][]) {
   test(`reports a published package with ${JSON.stringify(fields)}`, async (t) => {
     const fixtures = new Fixtures(t);

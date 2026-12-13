@@ -13,7 +13,7 @@ test('writes the interfaces and accepts a valid plugin repeatedly', async (t) =>
   const dir = fixtures.project();
   await fixtures.configure(dir);
   await fixtures.configure(dir);
-  assert.deepEqual(readdirSync(join(dir, 'config')), ['bootstrap.ts', 'cf-infra.json', 'context.ts', 'error-log-queue.ts', 'identity.ts', 'info-log-queue.ts', 'key-value-store.ts', 'log-message-queue.ts', 'logger.ts', 'warn-log-queue.ts']);
+  assert.deepEqual(readdirSync(join(dir, 'config')), ['bootstrap.ts', 'cf-infra.json', 'context.ts', 'error-log-queue.ts', 'identity.ts', 'info-log-queue.ts', 'key-value-store.ts', 'log-message-queue.ts', 'logger.ts', 'mount.ts', 'warn-log-queue.ts']);
 });
 
 test('applies the workspace settings to the current run and to the project file', async (t) => {
@@ -318,7 +318,7 @@ test('overrides the package.json fields it owns and keeps the rest', async (t) =
     scripts: { test: 'x' },
     exports: { './bootstrap': './src/app.ts' },
     dependencies: { a: '1.0.0' },
-    cfInfra: { contract: own.version },
+    cfInfra: { ...fixtures.declaration, contract: own.version },
     publishConfig: { access: 'public' },
     files: ['src', 'config'],
   });
@@ -365,7 +365,7 @@ test('reconfiguring removes package.json fields that were dropped', async (t) =>
   const wiring = join(source, 'pnpmfile.ts');
   writeFileSync(wiring, readFileSync(wiring, 'utf8').replace("['type', 'engines', 'packageManager']", "['type']"));
   await fixtures.configure(dir, source);
-  assert.deepEqual(Object.keys(fixtures.manifest(dir)), ['name', 'version', 'type', 'cfInfra', 'publishConfig', 'exports', 'files']);
+  assert.deepEqual(Object.keys(fixtures.manifest(dir)), ['name', 'version', 'cfInfra', 'type', 'publishConfig', 'exports', 'files']);
 });
 
 test('refuses to run when its own package.json lost an inherited field', async (t) => {

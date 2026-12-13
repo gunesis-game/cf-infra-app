@@ -2,6 +2,7 @@ import type { Applied } from './applied.ts';
 import type { AppliedRecord } from './applied-record.ts';
 import type { ContractFiles } from './contract-files.ts';
 import type { ImplementationFinder } from './implementation-finder.ts';
+import type { MountChecker } from './mount-checker.ts';
 import type { NpmrcSettings } from './npmrc-settings.ts';
 import type { OverrideChecker } from './override-checker.ts';
 import type { PackageContents } from './package-contents.ts';
@@ -22,6 +23,7 @@ export class PluginConfigurer {
   readonly #record: AppliedRecord;
   readonly #rules: PackageRules;
   readonly #overrides: OverrideChecker;
+  readonly #mount: MountChecker;
 
   constructor(
     contractFiles: ContractFiles,
@@ -34,6 +36,7 @@ export class PluginConfigurer {
     record: AppliedRecord,
     rules: PackageRules,
     overrides: OverrideChecker,
+    mount: MountChecker,
   ) {
     this.#contractFiles = contractFiles;
     this.#workspace = workspace;
@@ -45,6 +48,7 @@ export class PluginConfigurer {
     this.#record = record;
     this.#rules = rules;
     this.#overrides = overrides;
+    this.#mount = mount;
   }
 
   /** The pnpm hook. */
@@ -97,7 +101,11 @@ export class PluginConfigurer {
     const files = this.#contents.complete(this.#manifest.read(dir).files);
     this.#manifest.set(dir, { files });
     problems.push(...this.#contents.check(dir, files));
-    problems.push(...this.#rules.check(this.#manifest.read(dir)));
+    const manifest = this.#manifest.read(dir);
+    problems.push(...this.#rules.check(manifest));
+    const declaration = this.#manifest.marker(manifest);
+    // Like the classes, the declaration comes after the first install.
+    if (previous !== undefined || !this.#mount.isMissing(declaration)) problems.push(...this.#mount.check(declaration));
     if (problems.length > 0) {
       const list = problems.map((problem) => `  - ${problem}`).join('\n');
       throw new Error(`cf-infra-app: this project is not a valid plugin:\n${list}`);
