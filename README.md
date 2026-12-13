@@ -41,6 +41,10 @@ Then, in each project:
    }
    ```
 
+The root creates the class without arguments, and gives `handle` everything else. One instance handles many requests, also at the same time, and the root can create several or drop one at any moment, so do not keep anything in its fields that belongs to one request or must not be lost.
+
+Only use ES modules, in the project and in its dependencies: the root runs the files as they are, without a bundler. CommonJS and imports with attributes, such as JSON modules, do not work. The plugin checks `src/`, but not the dependencies.
+
 Commit everything the plugin writes, including `config/cf-infra.json`. A later version uses that file to clean up what it no longer needs.
 
 ## What it manages
@@ -52,17 +56,34 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the classes in `src/` that implement an interface, for example `./bootstrap`. Registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`. `cfInfra.contract` is the version of this package. `src` and `config` are always in `files`; add anything else the package needs. Registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
 pnpm fails with an explanation if the project:
 
 - has a `bin` entry or a `start` script
-- has no class that implements `Bootstrap`, or two that implement the same interface
-- exports anything else from a file that implements an interface
+- has no class that implements `Bootstrap`, or two
+- has a `Bootstrap` class whose constructor needs arguments, or exports anything else from its file
+- has code in `src/` that the root cannot run: `cloudflare:` imports, CommonJS, JSX, imports with attributes, or TypeScript that Node.js cannot strip, such as `enum`
+- leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
 - has edited or missing interface files
 - is `private`, or has no name or version
+- has `bin`, `exports`, `type` or `directory` in `publishConfig`
+
+## For the root
+
+Only `Bootstrap` is implemented by an app. The root implements all other interfaces, and gives them to `handle`. An app may have its own classes that implement them, for example to wrap the logger, but the root never sees those.
+
+A published app has `cfInfra.contract` in its `package.json`: the version of this package that configured it. To check a published package, give `check` its folder. It returns a list of problems, which is empty if the package complies. It reads the package as it was published, and does not change or run it.
+
+```ts
+import { check } from '@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
+
+const problems: string[] = check('/path/to/package');
+```
+
+Versions follow semantic versioning. A change that makes existing apps stop working or no longer comply raises the major version, or the minor version before 1.0.0. `check` accepts apps made for its own version, or for an older one without such a change in between. It refuses apps made for a newer version, so update the root first.
 
 ## Develop
 
@@ -74,3 +95,5 @@ pnpm run build
 `build` writes the publishable package to `dist/`.
 
 To publish to GitHub Packages, raise `version` in `package.json`, push to `main`, and start the **Publish** workflow from the repository's Actions page. It runs the tests first, and fails if that version already exists.
+
+The pnpm version in `packageManager` must be older than `minimumReleaseAge`, because pnpm would otherwise refuse to run in every configured project. `build` looks up its age on npmjs and fails if it is too new.

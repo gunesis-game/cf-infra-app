@@ -4,7 +4,10 @@ import type { ExportsReport } from './exports-report.ts';
 import type { InterfaceReader } from './interface-reader.ts';
 import type { TextFiles } from './text-files.ts';
 
-/** Finds the classes in a project that implement contract interfaces, and the exports that offer them to the root. */
+/**
+ * Finds the class in a project that implements the entry interface, and the exports that offer it to the root.
+ * The root provides the other interfaces, so classes that implement those are the project's own business.
+ */
 export class ImplementationFinder {
   readonly #files: TextFiles;
   readonly #interfaceReader: InterfaceReader;
@@ -27,26 +30,25 @@ export class ImplementationFinder {
   }
 
   find(dir: string, contract: Map<string, string>): ExportsReport {
-    const interfaces = this.#interfaceReader.read(contract);
+    const entry = this.#interfaceReader.read(contract).get(this.#entryInterface);
+    if (entry === undefined) throw new Error(`cf-infra-app: its own contract has no ${this.#entryInterface}`);
+    const interfaces = new Map([[this.#entryInterface, entry]]);
     const problems: string[] = [];
-    const found = new Map<string, string>();
+    let found: string | undefined;
     for (const name of this.#sourceFiles(dir)) {
       const path = `./${this.#sourceDir}/${name}`;
       const report = this.#entryChecker.check(dir, join(dir, path), interfaces);
       // Files that implement nothing are the project's own business; they are not exported.
       if (report.implemented.length === 0) continue;
       problems.push(...report.problems.map((problem) => `${path}: ${problem}`));
-      for (const implemented of report.implemented) {
-        const other = found.get(implemented);
-        if (other) problems.push(`both ${other} and ${path} implement ${implemented}; the root needs exactly one`);
-        found.set(implemented, path);
-      }
+      if (found !== undefined) problems.push(`both ${found} and ${path} implement ${this.#entryInterface}; the root needs exactly one`);
+      found = path;
     }
-    if (!found.has(this.#entryInterface)) {
+    if (found === undefined) {
       problems.push(`no class in ${this.#sourceDir}/ implements ${this.#entryInterface}`);
+      return { problems, exports: {} };
     }
-    const entries = [...found].map(([name, path]) => [this.#subpath(interfaces.get(name)?.file ?? name), path]);
-    return { problems, exports: Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : 1))) };
+    return { problems, exports: { [this.#subpath(entry.file)]: found } };
   }
 
   #sourceFiles(dir: string): string[] {

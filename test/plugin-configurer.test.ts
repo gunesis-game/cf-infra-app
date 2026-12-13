@@ -291,10 +291,10 @@ test('rejects a class without the interface members', async (t) => {
 
 test('requires the members an interface inherits', async (t) => {
   const fixtures = new Fixtures(t);
-  const dir = fixtures.project();
-  writeFileSync(join(dir, 'src/queue.ts'), `import type { InfoLogQueue } from '../config/info-log-queue.ts';
-export class Queue implements InfoLogQueue { readonly level = 'info'; enqueue() {} onEnqueue() {} onDequeue() {} }`);
-  await assert.rejects(fixtures.configure(dir), /does not implement InfoLogQueue\.dequeue/);
+  const source = fixtures.nextVersion();
+  const path = join(source, 'src/contract/bootstrap.ts');
+  writeFileSync(path, readFileSync(path, 'utf8').replace('interface Bootstrap', 'interface Bootstrap extends Clock'));
+  await assert.rejects(fixtures.configure(fixtures.project(), source), /does not implement Bootstrap\.now/);
 });
 
 test('overrides the package.json fields it owns and keeps the rest', async (t) => {
@@ -318,6 +318,8 @@ test('overrides the package.json fields it owns and keeps the rest', async (t) =
     scripts: { test: 'x' },
     exports: { './bootstrap': './src/app.ts' },
     dependencies: { a: '1.0.0' },
+    cfInfra: { contract: own.version },
+    files: ['src', 'config'],
   });
   const path = join(dir, 'package.json');
   const tabs = `${JSON.stringify(fixtures.manifest(dir), null, '\t')}\n\n`;
@@ -326,7 +328,7 @@ test('overrides the package.json fields it owns and keeps the rest', async (t) =
   assert.equal(readFileSync(path, 'utf8'), tabs);
 });
 
-test('exports follow the classes in src', async (t) => {
+test('only exports the Bootstrap, and lets a project use the other interfaces itself', async (t) => {
   const fixtures = new Fixtures(t);
   const dir = fixtures.project();
   const me = join(dir, 'src/people/me.ts');
@@ -334,9 +336,6 @@ test('exports follow the classes in src', async (t) => {
   writeFileSync(me, `import type { Identity } from '../../config/identity.ts';
 export default class Me implements Identity { readonly user = 'a'; readonly email = 'b'; }`);
   writeFileSync(join(dir, 'src/helper.ts'), 'export class Helper {}\nexport const x = 1;\n');
-  await fixtures.configure(dir);
-  assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts', './identity': './src/people/me.ts' });
-  rmSync(me);
   await fixtures.configure(dir);
   assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
 });
@@ -353,6 +352,8 @@ test('rejects packages the root cannot install or that override their exports', 
   await assert.rejects(fixtures.configure(fixtures.project({ private: true })), /"private"/);
   await assert.rejects(fixtures.configure(fixtures.project({ version: undefined })), /no "version"/);
   await assert.rejects(fixtures.configure(fixtures.project({ publishConfig: { exports: {} } })), /"publishConfig\.exports"/);
+  await assert.rejects(fixtures.configure(fixtures.project({ publishConfig: { type: 'commonjs' } })), /"publishConfig\.type"/);
+  await assert.rejects(fixtures.configure(fixtures.project({ publishConfig: { directory: 'dist' } })), /"publishConfig\.directory"/);
 });
 
 test('reconfiguring removes package.json fields that were dropped', async (t) => {
@@ -363,7 +364,7 @@ test('reconfiguring removes package.json fields that were dropped', async (t) =>
   const wiring = join(source, 'pnpmfile.ts');
   writeFileSync(wiring, readFileSync(wiring, 'utf8').replace("['type', 'engines', 'packageManager']", "['type']"));
   await fixtures.configure(dir, source);
-  assert.deepEqual(Object.keys(fixtures.manifest(dir)), ['name', 'version', 'type', 'exports']);
+  assert.deepEqual(Object.keys(fixtures.manifest(dir)), ['name', 'version', 'type', 'cfInfra', 'exports', 'files']);
 });
 
 test('refuses to run when its own package.json lost an inherited field', async (t) => {

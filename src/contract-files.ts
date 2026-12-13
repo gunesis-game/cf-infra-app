@@ -49,6 +49,15 @@ export class ContractFiles {
     return problems;
   }
 
+  /** Reports interfaces in a published package that do not have the given hashes. */
+  compare(dir: string, hashes: Record<string, string>): string[] {
+    return Object.entries(hashes).flatMap(([name, hash]) => {
+      const path = join(dir, this.#targetDir, name);
+      if (!this.#files.exists(path)) return [`${this.#targetDir}/${name} is missing`];
+      return this.#files.hash(this.#files.read(path)) === hash ? [] : [`${this.#targetDir}/${name} was changed`];
+    });
+  }
+
   /** Deletes the interfaces that were dropped since last time and writes the current ones. */
   apply(dir: string, contract: Map<string, string>, previous: Applied | undefined): void {
     for (const name of Object.keys(previous?.files ?? {})) {

@@ -4,8 +4,10 @@ import type { ContractFiles } from './contract-files.ts';
 import type { ImplementationFinder } from './implementation-finder.ts';
 import type { NpmrcSettings } from './npmrc-settings.ts';
 import type { OverrideChecker } from './override-checker.ts';
+import type { PackageContents } from './package-contents.ts';
 import type { PackageManifest } from './package-manifest.ts';
 import type { PackageRules } from './package-rules.ts';
+import type { SourceChecker } from './source-checker.ts';
 import type { WorkspaceSettings } from './workspace-settings.ts';
 
 /** Configures a remote project as a plugin for the root project. */
@@ -15,6 +17,8 @@ export class PluginConfigurer {
   readonly #npmrc: NpmrcSettings;
   readonly #manifest: PackageManifest;
   readonly #finder: ImplementationFinder;
+  readonly #sources: SourceChecker;
+  readonly #contents: PackageContents;
   readonly #record: AppliedRecord;
   readonly #rules: PackageRules;
   readonly #overrides: OverrideChecker;
@@ -25,6 +29,8 @@ export class PluginConfigurer {
     npmrc: NpmrcSettings,
     manifest: PackageManifest,
     finder: ImplementationFinder,
+    sources: SourceChecker,
+    contents: PackageContents,
     record: AppliedRecord,
     rules: PackageRules,
     overrides: OverrideChecker,
@@ -34,6 +40,8 @@ export class PluginConfigurer {
     this.#npmrc = npmrc;
     this.#manifest = manifest;
     this.#finder = finder;
+    this.#sources = sources;
+    this.#contents = contents;
     this.#record = record;
     this.#rules = rules;
     this.#overrides = overrides;
@@ -85,6 +93,10 @@ export class PluginConfigurer {
       this.#record.write(dir, next);
     }
     problems.push(...this.#exportImplementations(dir, contract, previous === undefined));
+    problems.push(...this.#sources.check(dir));
+    const files = this.#contents.complete(this.#manifest.read(dir).files);
+    this.#manifest.set(dir, { files });
+    problems.push(...this.#contents.check(dir, files));
     problems.push(...this.#rules.check(this.#manifest.read(dir)));
     if (problems.length > 0) {
       const list = problems.map((problem) => `  - ${problem}`).join('\n');
@@ -94,7 +106,7 @@ export class PluginConfigurer {
 
   #exportImplementations(dir: string, contract: Map<string, string>, firstInstall: boolean): string[] {
     const { problems, exports } = this.#finder.find(dir, contract);
-    if (problems.length === 0) this.#manifest.setExports(dir, exports);
+    if (problems.length === 0) this.#manifest.set(dir, { exports });
     // The classes cannot be written before the interfaces they implement exist.
     return firstInstall && Object.keys(exports).length === 0 ? [] : problems;
   }

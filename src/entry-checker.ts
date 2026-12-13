@@ -31,7 +31,7 @@ export class EntryChecker {
       const contracts = names.flatMap((name) => imported.get(name.trim()) ?? []);
       const label = source.slice(match.index).split('\n', 1)[0].trim();
       if (!declaration || contracts.length === 0) {
-        problems.push(`"${label}" is not allowed; only export classes that implement an interface from ${this.#contractDir}/`);
+        problems.push(`"${label}" is not allowed; only export the class that implements ${[...interfaces.keys()].join(' or ')} from ${this.#contractDir}/`);
         continue;
       }
       // The root takes the only export, so that the class can have any name.
@@ -43,6 +43,7 @@ export class EntryChecker {
         const missing = interfaces.get(name)?.members.filter((member) => !this.#declares(body, member)) ?? [];
         problems.push(...missing.map((member) => `"${label}" does not implement ${name}.${member}`));
       }
+      if (this.#requiresArguments(code.slice(open), body)) problems.push(`"${label}" has a constructor that needs arguments; the root calls it without any`);
     }
     return { problems, implemented };
   }
@@ -66,6 +67,19 @@ export class EntryChecker {
       }
     }
     return imported;
+  }
+
+  /** Takes the class body as it is, and with everything inside brackets blanked. */
+  #requiresArguments(code: string, body: string): boolean {
+    const match = /(?<![.\w$#])constructor\s*\(([^)]*)\)\s*\{/d.exec(body);
+    if (!match?.indices) return false;
+    // Arrows are blanked so that only defaults have an equals sign, and type arguments because they can have commas.
+    let parameters = this.#masker.maskNested(code.slice(...match.indices[1])).replaceAll('=>', '  ');
+    for (let previous = ''; previous !== parameters;) {
+      previous = parameters;
+      parameters = parameters.replace(/<[^<>]*>/g, '');
+    }
+    return parameters.split(',').some((parameter) => parameter.trim() !== '' && !/^\s*(?:\.\.\.|[\w$]+\s*\?)|=/.test(parameter));
   }
 
   #declares(classBody: string, member: string): boolean {

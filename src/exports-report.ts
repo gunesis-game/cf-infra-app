@@ -1,5 +1,5 @@
 export interface ExportsReport {
   readonly problems: string[];
-  /** The package.json "exports" that give the root each implemented interface. */
+  /** The package.json "exports" that give the root the class that implements the entry interface. */
   readonly exports: Record<string, string>;
 }

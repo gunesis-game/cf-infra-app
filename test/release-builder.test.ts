@@ -4,18 +4,30 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { NpmrcSettings } from '../src/npmrc-settings.ts';
+import { ReleaseAge } from '../src/release/release-age.ts';
 import { ReleaseBuilder } from '../src/release/release-builder.ts';
 import { TextFiles } from '../src/text-files.ts';
+import { WorkspaceSettings } from '../src/workspace-settings.ts';
 import { Fixtures } from './fixtures.ts';
 
 const files = new TextFiles();
 const packageDir = join(import.meta.dirname, '..');
+const build = (source: string, output: string, request: typeof fetch): Promise<void> => new ReleaseBuilder(
+  files,
+  new NpmrcSettings(files, source),
+  new WorkspaceSettings(files, source, 'pnpm-workspace.yaml', []),
+  new ReleaseAge('https://registry.test', request),
+  source,
+  output,
+).build();
+const pinned = JSON.parse(files.read(join(packageDir, 'package.json'))).packageManager.slice('pnpm@'.length);
+const old: typeof fetch = async () => Response.json({ time: { [pinned]: '2020-01-01T00:00:00.000Z' } });
 
 test('the built package configures projects exactly like the source', async (t) => {
   const fixtures = new Fixtures(t);
   const output = fixtures.temporaryDir();
   writeFileSync(join(output, 'stale.mjs'), '');
-  new ReleaseBuilder(files, new NpmrcSettings(files, packageDir), packageDir, output).build();
+  await build(packageDir, output, old);
   assert.equal(existsSync(join(output, 'stale.mjs')), false);
   assert.equal(existsSync(join(output, 'src/release')), false);
 
@@ -30,7 +42,7 @@ test('the built package configures projects exactly like the source', async (t) 
 test('the built package is publishable and keeps packageManager when packed', async (t) => {
   const fixtures = new Fixtures(t);
   const output = fixtures.temporaryDir();
-  new ReleaseBuilder(files, new NpmrcSettings(files, packageDir), packageDir, output).build();
+  await build(packageDir, output, old);
   const own = fixtures.manifest(packageDir);
   const built = fixtures.manifest(output);
   assert.equal(built.name, own.name);
@@ -46,10 +58,24 @@ for (const [change, message] of [
   [{ version: undefined }, /no version/],
   [{ dependencies: { a: '1.0.0' } }, /must not have dependencies/],
 ] as const) {
-  test(`refuses to build with ${JSON.stringify(change)}`, (t) => {
+  test(`refuses to build with ${JSON.stringify(change)}`, async (t) => {
     const fixtures = new Fixtures(t);
     const source = fixtures.nextVersion();
     writeFileSync(join(source, 'package.json'), JSON.stringify({ ...fixtures.manifest(source), ...change }));
-    assert.throws(() => new ReleaseBuilder(files, new NpmrcSettings(files, source), source, join(source, 'dist')).build(), message);
+    await assert.rejects(build(source, join(source, 'dist'), old), message);
   });
 }
+
+test('refuses to build while projects would be blocked by the age of the pnpm version', async (t) => {
+  const fixtures = new Fixtures(t);
+  const output = fixtures.temporaryDir();
+  const published = (minutes: number): typeof fetch => async (url) => {
+    assert.equal(url, 'https://registry.test/pnpm');
+    return Response.json({ time: { [pinned]: new Date(Date.now() - minutes * 60_000).toISOString() } });
+  };
+  await assert.rejects(build(packageDir, output, published(10079)), /minimumReleaseAge blocks in every configured project/);
+  assert.deepEqual(readdirSync(output), []);
+  await build(packageDir, output, published(10081));
+  await assert.rejects(build(packageDir, output, async () => Response.json({ time: {} })), /does not know when/);
+  await assert.rejects(build(packageDir, output, async () => new Response('', { status: 503 })), /returned 503/);
+});

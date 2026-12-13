@@ -2,6 +2,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import type { NpmrcSettings } from '../npmrc-settings.ts';
 import type { TextFiles } from '../text-files.ts';
+import type { WorkspaceSettings } from '../workspace-settings.ts';
+import type { ReleaseAge } from './release-age.ts';
 
 /**
  * Builds the publishable package: JavaScript for pnpm to load, because Node does not strip
@@ -10,19 +12,31 @@ import type { TextFiles } from '../text-files.ts';
 export class ReleaseBuilder {
   readonly #files: TextFiles;
   readonly #npmrc: NpmrcSettings;
+  readonly #workspace: WorkspaceSettings;
+  readonly #releaseAge: ReleaseAge;
   readonly #packageDir: string;
   readonly #outputDir: string;
 
-  constructor(files: TextFiles, npmrc: NpmrcSettings, packageDir: string, outputDir: string) {
+  constructor(
+    files: TextFiles,
+    npmrc: NpmrcSettings,
+    workspace: WorkspaceSettings,
+    releaseAge: ReleaseAge,
+    packageDir: string,
+    outputDir: string,
+  ) {
     this.#files = files;
     this.#npmrc = npmrc;
+    this.#workspace = workspace;
+    this.#releaseAge = releaseAge;
     this.#packageDir = packageDir;
     this.#outputDir = outputDir;
   }
 
-  build(): void {
+  async build(): Promise<void> {
     const manifest = JSON.parse(this.#files.read(join(this.#packageDir, 'package.json')));
     this.#checkManifest(manifest);
+    await this.#releaseAge.check(manifest.packageManager, Number(this.#workspace.values().minimumReleaseAge ?? 0));
     const npmrc = this.#npmrc.text();
     this.#files.removeDir(this.#outputDir);
 
