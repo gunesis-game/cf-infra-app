@@ -59,11 +59,11 @@ test('leaves the project no registry but this package\'s own', async (t) => {
   for (const name of ['.npmrc', 'pnpm-workspace.yaml', 'package.json']) assert.ok(!readFileSync(path(name), 'utf8').includes(other), name);
   assert.match(readFileSync(path('.npmrc'), 'utf8'), /^\/\/other\.test\/:_authToken=secret$/m);
   assert.match(readFileSync(path('pnpm-workspace.yaml'), 'utf8'), /^packages:\n  - lib\nminimumReleaseAge: /);
-  assert.deepEqual(fixtures.manifest(dir).publishConfig, { access: 'restricted' });
+  assert.deepEqual(fixtures.manifest(dir).publishConfig, { access: 'public' });
 
   const onlyRegistry = fixtures.project({ publishConfig: { registry: other } });
   await fixtures.configure(onlyRegistry);
-  assert.equal(fixtures.manifest(onlyRegistry).publishConfig, undefined);
+  assert.deepEqual(fixtures.manifest(onlyRegistry).publishConfig, { access: 'public' });
 });
 
 test('refuses a command that overrides its settings once the project is configured', async (t) => {
@@ -319,6 +319,7 @@ test('overrides the package.json fields it owns and keeps the rest', async (t) =
     exports: { './bootstrap': './src/app.ts' },
     dependencies: { a: '1.0.0' },
     cfInfra: { contract: own.version },
+    publishConfig: { access: 'public' },
     files: ['src', 'config'],
   });
   const path = join(dir, 'package.json');
@@ -364,7 +365,7 @@ test('reconfiguring removes package.json fields that were dropped', async (t) =>
   const wiring = join(source, 'pnpmfile.ts');
   writeFileSync(wiring, readFileSync(wiring, 'utf8').replace("['type', 'engines', 'packageManager']", "['type']"));
   await fixtures.configure(dir, source);
-  assert.deepEqual(Object.keys(fixtures.manifest(dir)), ['name', 'version', 'type', 'cfInfra', 'exports', 'files']);
+  assert.deepEqual(Object.keys(fixtures.manifest(dir)), ['name', 'version', 'type', 'cfInfra', 'publishConfig', 'exports', 'files']);
 });
 
 test('refuses to run when its own package.json lost an inherited field', async (t) => {
@@ -373,4 +374,20 @@ test('refuses to run when its own package.json lost an inherited field', async (
   const { packageManager, ...packed } = fixtures.manifest(source);
   writeFileSync(join(source, 'package.json'), JSON.stringify(packed));
   await assert.rejects(fixtures.configure(fixtures.project(), source), /its own package\.json has no packageManager/);
+});
+
+test('projects inherit the publish access of this package, also when it changes', async (t) => {
+  const fixtures = new Fixtures(t);
+  const dir = fixtures.project({ publishConfig: { access: 'restricted', tag: 'next' } });
+  await fixtures.configure(dir);
+  assert.deepEqual(fixtures.manifest(dir).publishConfig, { access: 'public', tag: 'next' });
+
+  const source = fixtures.nextVersion();
+  const own = fixtures.manifest(source);
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ ...own, publishConfig: { ...own.publishConfig, access: 'restricted' } }));
+  await fixtures.configure(dir, source);
+  assert.deepEqual(fixtures.manifest(dir).publishConfig, { access: 'restricted', tag: 'next' });
+
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ ...own, publishConfig: {} }));
+  await assert.rejects(fixtures.configure(dir, source), /publishConfig\.access in its own package\.json/);
 });

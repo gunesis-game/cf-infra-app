@@ -33,11 +33,15 @@ export class PackageManifest {
     return JSON.parse(this.#files.read(join(dir, 'package.json')));
   }
 
-  /** Removes dropped fields and publish registries, then replaces or adds each inherited field and the marker; the rest is kept as it is. */
+  /**
+   * Removes dropped fields and publish registries, then replaces or adds each inherited field, the marker
+   * and the publish access; the rest is kept as it is.
+   */
   apply(dir: string, dropped: string[]): void {
     const manifest = this.#withoutPublishRegistries(this.read(dir));
     const kept = Object.entries(manifest).filter(([field]) => !dropped.includes(field));
-    this.#write(dir, { ...Object.fromEntries(kept), ...this.#baseline() });
+    const publishConfig = { ...manifest.publishConfig, access: this.#access() };
+    this.#write(dir, { ...Object.fromEntries(kept), ...this.#baseline(), publishConfig });
   }
 
   set(dir: string, fields: Record<string, unknown>): void {
@@ -51,6 +55,15 @@ export class PackageManifest {
     const kept = entries.filter(([key]) => !/^(?:@[^:]+:)?registry$/.test(key));
     if (kept.length === entries.length) return manifest;
     return kept.length === 0 ? rest : { ...manifest, publishConfig: Object.fromEntries(kept) };
+  }
+
+  /** Projects are published as publicly, or as privately, as this package. */
+  #access(): string {
+    const access = this.read(this.#sourceDir).publishConfig?.access;
+    if (access !== 'public' && access !== 'restricted') {
+      throw new Error('cf-infra-app: publishConfig.access in its own package.json must be "public" or "restricted"');
+    }
+    return access;
   }
 
   #baseline(): Record<string, unknown> {

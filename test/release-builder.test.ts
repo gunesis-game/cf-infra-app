@@ -49,6 +49,7 @@ test('the built package is publishable and keeps packageManager when packed', as
   assert.ok(built.files.includes('npmrc') && existsSync(join(output, 'npmrc')));
   assert.equal(built.private, undefined);
   assert.equal(built.scripts, undefined);
+  assert.deepEqual(built.publishConfig, { registry: 'https://npm.pkg.github.com', access: 'public' });
   const { hooks } = await import(pathToFileURL(join(output, '.pnpmfile.mjs')).href);
   assert.deepEqual(hooks.beforePacking({ name: 'x' }), { name: 'x', packageManager: own.packageManager });
 });

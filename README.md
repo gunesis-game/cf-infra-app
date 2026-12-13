@@ -56,7 +56,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`. `cfInfra.contract` is the version of this package. `src` and `config` are always in `files`; add anything else the package needs. Registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`. `cfInfra.contract` is the version of this package. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -70,6 +70,12 @@ pnpm fails with an explanation if the project:
 - has edited or missing interface files
 - is `private`, or has no name or version
 - has `bin`, `exports`, `type` or `directory` in `publishConfig`
+
+## Visibility
+
+Projects are published with the same access as this package, which is `public`. If a version of this package changes `publishConfig.access` in its `package.json`, projects change with it once they install that version. Do not pass `--access` to `pnpm publish`: pnpm lets it win, and does not tell the plugin.
+
+This is what pnpm asks the registry for. GitHub Packages has the final say, and documents that the first version of a package is private until an administrator changes the [package's visibility](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility), which no command or API can do. So check the package's page after publishing it for the first time. Later versions keep the package's visibility, and a public package cannot be made private again. Private packages use the owner's storage and download quota; public ones are free.
 
 ## For the root
 

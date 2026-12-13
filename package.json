@@ -19,7 +19,8 @@
     "release": "pnpm run test && pnpm run build && pnpm --dir dist publish"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://npm.pkg.github.com",
+    "access": "public"
   },
   "packageManager": "pnpm@12.27.0"
 }
