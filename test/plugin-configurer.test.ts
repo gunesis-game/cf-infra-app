@@ -13,7 +13,7 @@ test('writes the interfaces and accepts a valid plugin repeatedly', async (t) =>
   const dir = fixtures.project();
   await fixtures.configure(dir);
   await fixtures.configure(dir);
-  assert.deepEqual(readdirSync(join(dir, 'config')), ['bootstrap.ts', 'cf-infra.json', 'error-log-queue.ts', 'identity.ts', 'info-log-queue.ts', 'key-value-store.ts', 'log-message-queue.ts', 'logger.ts', 'warn-log-queue.ts']);
+  assert.deepEqual(readdirSync(join(dir, 'config')), ['bootstrap.ts', 'cf-infra.json', 'context.ts', 'error-log-queue.ts', 'identity.ts', 'info-log-queue.ts', 'key-value-store.ts', 'log-message-queue.ts', 'logger.ts', 'warn-log-queue.ts']);
 });
 
 test('applies the workspace settings to the current run and to the project file', async (t) => {

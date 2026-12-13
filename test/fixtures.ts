@@ -10,7 +10,7 @@ export class Fixtures {
   readonly #packageDir = join(import.meta.dirname, '..');
   readonly bootstrapImport = `import type { Bootstrap } from '../config/bootstrap.ts';\n`;
   readonly plugin = `${this.bootstrapImport}export class App implements Bootstrap {
-  async handle(identity, kv, logger, request) { return new Response('export const x = {'); }
+  async handle({ request, kv }) { return new Response('export const x = {'); }
 }
 `;
 

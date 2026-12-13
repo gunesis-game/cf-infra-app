@@ -30,18 +30,16 @@ Then, in each project:
 
    ```ts
    import type { Bootstrap } from '../config/bootstrap.ts';
-   import type { Identity } from '../config/identity.ts';
-   import type { KeyValueStore } from '../config/key-value-store.ts';
-   import type { Logger } from '../config/logger.ts';
+   import type { Context } from '../config/context.ts';
 
    export class App implements Bootstrap {
-     async handle(identity: Identity, kv: KeyValueStore, logger: Logger, request: Request): Promise<Response> {
+     async handle({ request, kv }: Context): Promise<Response> {
        return new Response(await kv.get(new URL(request.url).pathname));
      }
    }
    ```
 
-The root creates the class without arguments, and gives `handle` everything else. One instance handles many requests, also at the same time, and the root can create several or drop one at any moment, so do not keep anything in its fields that belongs to one request or must not be lost.
+The root creates the class without arguments, and gives `handle` everything else in one object, described in `config/context.ts`. Take only what the app uses. One instance handles many requests, also at the same time, and the root can create several or drop one at any moment, so do not keep anything in its fields that belongs to one request or must not be lost.
 
 The root decides which module formats it accepts, in the project and in its dependencies, and may refuse an app when it builds it. The plugin does not check this.
 
@@ -81,7 +79,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-Only `Bootstrap` is implemented by an app. The root implements all other interfaces, and gives them to `handle`. An app may have its own classes that implement them, for example to wrap the logger, but the root never sees those.
+Only `Bootstrap` is implemented by an app. The root implements all other interfaces, and gives `handle` one `Context` with everything in it. An app may have its own classes that implement them, for example to wrap the logger, but the root never sees those.
 
 A published app has `cfInfra.contract` in its `package.json`: the version of this package that configured it. To check a published package, give `check` its folder. It returns a list of problems, which is empty if the package complies. It reads the package as it was published, and does not change or run it.
 
@@ -91,7 +89,7 @@ import { check } from '@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 const problems: string[] = check('/path/to/package');
 ```
 
-Versions follow semantic versioning. A change that makes existing apps stop working or no longer comply raises the major version, or the minor version before 1.0.0. `check` accepts apps made for its own version, or for an older one without such a change in between. It refuses apps made for a newer version, so update the root first.
+Versions follow semantic versioning. A change that makes existing apps stop working or no longer comply raises the major version, or the minor version before 1.0.0. A new property in `Context` is not such a change. `check` accepts apps made for its own version, or for an older one without such a change in between. It refuses apps made for a newer version, so update the root first.
 
 ## Develop
 

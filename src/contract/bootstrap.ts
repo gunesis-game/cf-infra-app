@@ -1,6 +1,4 @@
-import type { Identity } from './identity.ts';
-import type { KeyValueStore } from './key-value-store.ts';
-import type { Logger } from './logger.ts';
+import type { Context } from './context.ts';
 
 /**
  * The entry point of an app, and the only interface an app implements; the root provides the others.
@@ -9,5 +7,5 @@ import type { Logger } from './logger.ts';
  * belongs to one request or must not be lost.
  */
 export interface Bootstrap {
-  handle(identity: Identity, kv: KeyValueStore, logger: Logger, request: Request): Promise<Response>;
+  handle(context: Context): Promise<Response>;
 }
