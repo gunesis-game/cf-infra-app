@@ -1,11 +1,11 @@
-import type { DataField } from './data-field.ts';
+import type { StateField } from './contract/state-field.ts';
 import type { ItemReport } from './item-report.ts';
 
 /** Reads the description of an item, such as "{ product: string; amount?: number }". */
 export class ItemReader {
   readonly #reserved: string[];
 
-  /** Takes the names of the fields that the root adds to every item. */
+  /** Takes the names of the fields that are added to every item. */
   constructor(reserved: string[]) {
     this.#reserved = reserved;
   }
@@ -18,7 +18,7 @@ export class ItemReader {
     const body = braces[1];
     const pattern = /\s*(?:readonly\s+)?([$_\p{ID_Start}][$\p{ID_Continue}]*)\s*(\?)?\s*:\s*(?:readonly\s+)?(string|number|boolean)(?![$\p{ID_Continue}])[^\S\n]*(\[\s*\])?[^\S\n]*(?:[;,\n]|$)/uy;
     const problems: string[] = [];
-    const fields: DataField[] = [];
+    const fields: StateField[] = [];
     let end = 0;
     while (body.slice(end).trim() !== '') {
       pattern.lastIndex = end;
@@ -29,9 +29,9 @@ export class ItemReader {
         break;
       }
       const [, name, optional, type, list] = match;
-      if (this.#reserved.includes(name)) problems.push(`cannot have a field "${name}" in its items, because the root adds that`);
+      if (this.#reserved.includes(name)) problems.push(`cannot have a field "${name}" in its items, because that is added to every item`);
       if (fields.some((field) => field.name === name)) problems.push(`has the field "${name}" more than once in its items`);
-      fields.push({ name, type: type as DataField['type'], list: list !== undefined, optional: optional !== undefined });
+      fields.push({ name, type: type as StateField['type'], list: list !== undefined, optional: optional !== undefined });
       end = pattern.lastIndex;
     }
     return { problems, fields };

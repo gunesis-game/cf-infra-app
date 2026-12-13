@@ -7,7 +7,7 @@ import type { Context } from './context.ts';
  *   export interface Orders extends Stateful<{ product: string }> {}
  *
  * An item has only text, numbers, booleans, lists of those (`string[]`), and optional fields (`note?: string`).
- * It cannot have fields called `id` or `user`, because the root adds those.
+ * It cannot have fields called `id` or `user`, because those are added to every item.
  *
  * An app may have any number of these interfaces. The root passes an instance of each to the constructor of the
  * app's Bootstrap class. The name of the interface identifies its data, so a renamed one starts empty.

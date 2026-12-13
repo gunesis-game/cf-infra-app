@@ -80,7 +80,7 @@ for (const [item, expected] of [
   ['{ [key: string]: string }', /cannot have "\[key: string\]: string"/],
   ["{ 'a-b': string }", /cannot have "'a-b': string"/],
   ['{ a }', /cannot have "a"/],
-  ['{ id: string }', /cannot have a field "id" in its items, because the root adds that/],
+  ['{ id: string }', /cannot have a field "id" in its items, because that is added to every item/],
   ['{ user?: string }', /cannot have a field "user"/],
   ['{ a: string; a: number }', /has the field "a" more than once/],
   ['Order', /must describe its items between braces/],

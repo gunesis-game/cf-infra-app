@@ -1,6 +1,6 @@
-import type { DataField } from './data-field.ts';
+import type { StateField } from './contract/state-field.ts';
 
 export interface ItemReport {
   readonly problems: string[];
-  readonly fields: DataField[];
+  readonly fields: StateField[];
 }

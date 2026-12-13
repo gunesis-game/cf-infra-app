@@ -25,6 +25,7 @@ import { PackageRules } from './src/package-rules.ts';
 import { PluginConfigurer } from './src/plugin-configurer.ts';
 import { SourceChecker } from './src/source-checker.ts';
 import { SourceMasker } from './src/source-masker.ts';
+import { StateStoreChecker } from './src/state-store-checker.ts';
 import { TextFiles } from './src/text-files.ts';
 import { WiringChecker } from './src/wiring-checker.ts';
 import type { Wiring } from './src/wiring.ts';
@@ -40,6 +41,9 @@ const marker = 'cfInfra';
 const entryInterface = 'Bootstrap';
 const statefulInterface = 'Stateful';
 const mountInterface = 'Mount';
+/** The interface that one package implements to keep the data of all apps, and what the root passes to its constructor. */
+const storeInterface = 'StateStore';
+const foldersInterface = 'StateFolders';
 
 const files = new TextFiles();
 const masker = new SourceMasker();
@@ -52,10 +56,12 @@ const finder = new ImplementationFinder(
   new EntryChecker(files, masker, imports, new ConstructorReader(masker), contractDir),
   new DataReader(files, masker, imports, new HeritageReader(), new ItemReader(['id', 'user'])),
   new WiringChecker(contractDir, statefulInterface, mountInterface),
+  new StateStoreChecker(storeInterface, foldersInterface),
   contractDir,
   sourceDir,
   entryInterface,
   statefulInterface,
+  storeInterface,
 );
 const sources = new SourceChecker(files, masker, sourceDir);
 const record = new AppliedRecord(files, `${contractDir}/cf-infra.json`);
@@ -80,8 +86,8 @@ const configurer = new PluginConfigurer(
 export const check = (dir: string): string[] => checker.check(dir);
 
 /**
- * For the root: returns the class of the published package that it has to create, what its constructor takes, and the
- * data that the root keeps for it. It reads the source without running it, and throws an error if it finds problems.
+ * For the root: returns the classes of the published package that it has to create, what their constructors take, and
+ * the data that is kept for the app. It reads the source without running it, and throws an error if it finds problems.
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 

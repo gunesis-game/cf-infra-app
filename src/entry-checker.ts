@@ -8,7 +8,7 @@ import type { Imported } from './imported.ts';
 import type { SourceMasker } from './source-masker.ts';
 import type { TextFiles } from './text-files.ts';
 
-/** Checks that a file with an entry class exports nothing else. */
+/** Finds the classes that the root creates, and checks that their files export nothing else. */
 export class EntryChecker {
   readonly #files: TextFiles;
   readonly #masker: SourceMasker;
@@ -63,7 +63,7 @@ export class EntryChecker {
       if (parameters === undefined && /\bextends\b/.test(heritage)) {
         problems.push(`"${label}" extends a class, so it needs a constructor of its own that shows what the root must pass`);
       }
-      classes.push({ name, file, parameters: parameters ?? [] });
+      classes.push({ name, file, implemented, parameters: parameters ?? [] });
     }
     // Files that implement nothing are the project's own business; they may export anything.
     return { problems: classes.length === 0 ? [] : problems, classes };

@@ -2,6 +2,7 @@ import type { Context } from './context.ts';
 
 /**
  * The entry point of an app, and the only interface that an app implements; the root provides the rest.
+ * The one exception is `StateStore`, which a single package implements for all apps.
  * The root creates the app, and gives its constructor what it asks for: every interface of the app that extends
  * `Stateful`, each exactly once, and `Mount` if it wants that. The order is free, and it can take nothing else.
  *

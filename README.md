@@ -38,7 +38,7 @@ Then, in each project:
 
    Keep the `contract` that the plugin wrote there. To change the path, publish a new version.
 
-4. If the app keeps data, describe it in `src/`. The root stores it; the app has no code for that. An app can describe any number of kinds of data.
+4. If the app keeps data, describe it in `src/`. It is stored for the app, which has no code for that. An app can describe any number of kinds of data.
 
    ```ts
    // src/orders.ts
@@ -86,7 +86,7 @@ One instance handles many requests, also at the same time, so do not keep anythi
 
 ### Data
 
-The description of an item has only text (`string`), numbers, booleans, lists of those (`string[]`), and optional fields (`note?: string`). It cannot have the fields `id` and `user`, because the root adds those.
+The description of an item has only text (`string`), numbers, booleans, lists of those (`string[]`), and optional fields (`note?: string`). It cannot have the fields `id` and `user`, because those are added to every item.
 
 `handle` of a `Stateful` object looks at the method and at `id` in the query, never at the path, so an app can use any path for it. Items are sent and returned as JSON.
 
@@ -105,6 +105,44 @@ An item that does not match the description gets `400`, and an unknown `id` gets
 - The name of the interface identifies its data, so a renamed one starts empty.
 - A new version of an app can find items that an older version stored, which may not match its description.
 
+### State store
+
+The data of all apps is kept by one package, the state store. Most projects are not it, and skip this section. A state store is a package like any other, with a `Bootstrap` and a `pathUrl`, that also has a class in `src/` that implements `StateStore`, in a file of its own. That class is all that makes it the state store.
+
+```ts
+// src/file-store.ts
+import type { Context } from '../config/context.ts';
+import type { StateDescription } from '../config/state-description.ts';
+import type { StateFolders } from '../config/state-folders.ts';
+import type { StateStore } from '../config/state-store.ts';
+
+export class FileStore implements StateStore {
+  readonly #folders: StateFolders;
+
+  constructor(folders: StateFolders) {
+    this.#folders = folders;
+  }
+
+  async handle(context: Context, state: StateDescription): Promise<Response> {
+    // Answer the request for an item of state.name of state.app, with files in this.#folders.data.
+  }
+}
+```
+
+The store:
+
+- answers as described under [Data](#data), except for `503`, which the root answers if it cannot reach the store
+- checks items against `state.fields`, adds `id`, and takes `user` from `context.identity`
+- keeps the data of every combination of `state.app` and `state.name` apart
+- keeps its files in `folders.data`, where they still are after a restart and for the next version
+- writes copies that can be restored to `folders.backup`, and can restore them. That can be a synchronised folder, so it never keeps files there that are in use
+
+The root creates the class. Its constructor takes `StateFolders` or nothing. Do not use anything else of the root, so that another root can use the same package with the same files. At most one instance exists at a time, because two would write to the same files, but it can get many requests at the same time.
+
+The `Bootstrap` class of the package is an ordinary app: it can have many instances, which may run somewhere else. So it must not create the store, and cannot take it in its constructor.
+
+Moving data from one state store to a different one is not covered, because each decides its own file format.
+
 ### Addresses
 
 `mount.pathUrl` is the app's real address, with the declared path and the root's host. Use it to build links: `new URL('list', mount.pathUrl)`. `request.url` is the real URL too, including the path, and the app only gets requests below its path. Do not store or hard-code the host, because the root may choose another one in a later deployment.
@@ -122,7 +160,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the description of the data itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, and the one that implements `StateStore` if there is one; the root finds the description of the data itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -131,7 +169,8 @@ pnpm fails with an explanation if the project:
 - has a `bin` entry or a `start` script
 - has no class that implements `Bootstrap`, or two
 - has a `Bootstrap` class whose constructor breaks the rules above, or that extends another class without a constructor of its own
-- exports anything else from the file of the `Bootstrap` class
+- has two classes that implement `StateStore`, or one that is not exported with `export class`, that also implements `Bootstrap`, or whose constructor takes anything but `StateFolders`
+- exports anything else from the file of the `Bootstrap` or `StateStore` class
 - has an interface that extends `Stateful` and is not exported with `export interface`, has members of its own, extends anything else, describes its items in another way than above, or has the name of another such interface or of one in `config/`
 - has a class that implements `Stateful`, or an interface that extends it. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
@@ -151,7 +190,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app implements `Bootstrap`. The root implements all other interfaces, including `Stateful`. An app may have its own classes that implement those, except `Stateful`, for example to wrap the logger, but the root never sees them.
+An app implements `Bootstrap`, and one package, the [state store](#state-store), also implements `StateStore`. The root implements all other interfaces, including `Stateful`. An app may have its own classes that implement those, except `Stateful`, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -167,16 +206,26 @@ wiring('/path/to/lobby');
 //     fields: [{ name: 'product', type: 'string', list: false, optional: false }],
 //   }],
 // }
+
+wiring('/path/to/state-store').stateStore;
+// { name: 'FileStore', file: 'src/file-store.ts', takes: ['StateFolders'] }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of interfaces in `stateful`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount` or the names of interfaces in `stateful` for an app, and `StateFolders` for the state store. Packages that are not the state store have no `stateStore`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
 The root may create any number of instances of any app, also at the same time, and send a request to any of them. If `stateful` is not empty, the root:
 
-- creates an object for each interface, whose `handle` answers as described under [Data](#data), and passes them to the constructor
-- checks items against `fields`, adds `id`, and takes `user` from `context.identity`, never from the request
-- keeps the data under the name of the app and the name of the interface, so that it is there for the next version
-- lets every instance of the app reach the same data
+- creates an object for each interface, and passes them to the constructor
+- lets the `handle` of that object pass the request on to the `handle` of the state store, with a `StateDescription`: the name of the app's package, and the `name` and `fields` from `wiring`. It never takes these from the request
+- answers `503` if there is no state store or it cannot be reached
+- lets every instance of the app reach the same state store
+
+There is one state store for all apps. The root:
+
+- finds it by `stateStore` in the `wiring` of the packages it installs. If two have that, it reports both, and does not choose
+- creates that class itself, apart from the `Bootstrap` class of the package, and makes sure that at most one instance exists at a time, also while it deploys a new version
+- gives it the same `data` and `backup` folders every time
+- decides where the store runs and how requests reach it
 
 The root also decides how apps are deployed, together or separately, within these limits:
 
