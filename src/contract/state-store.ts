@@ -19,6 +19,10 @@ export interface StateStore {
    *
    * The store checks items against `state.fields`, gives each item its `id`, takes `user` from `context.identity`, and
    * keeps the data of every combination of `state.app` and `state.name` apart.
+   *
+   * The store decides what the user in `context.identity` may do, also from `state` and the data it has, and answers
+   * 403 if it refuses. A `GET` of all items can leave out those that the user may not see. The root has verified who
+   * the user is, but does not decide this.
    */
   handle(context: Context, state: StateDescription): Promise<Response>;
 }

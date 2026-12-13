@@ -92,15 +92,15 @@ The description of an item has only text (`string`), numbers, booleans, lists of
 
 | Request | Answer |
 |---|---|
-| `GET` | All items, each with its `id` and the `user` who added it |
+| `GET` | All items that the user may see, each with its `id` and the `user` who added it |
 | `GET ?id=1` | One item |
 | `POST` | Adds an item |
 | `PUT ?id=1` | Replaces an item |
 | `DELETE ?id=1` | Removes an item |
 
-An item that does not match the description gets `400`, and an unknown `id` gets `404`. `503` means that the data cannot be reached now.
+An item that does not match the description gets `400`, and an unknown `id` gets `404`. `403` means that the state store refuses this user, so expect it for every request. `503` means that the data cannot be reached now.
 
-- **Any user of the app can change or remove any item.** The app can refuse a request before it hands it over, for example because of who is asking. It cannot have rules that depend on stored data, such as "only the person who ordered may cancel".
+- **The [state store](#state-store) decides who may read, add, change or remove which item.** Its rules can depend on stored data, such as "only the user who added an item may change it". An app cannot tell the store about rules of its own, but it can refuse a request before it hands it over, for example because of who is asking.
 - To look at the body of a request before handing it over, read a clone, `context.request.clone()`, because a body can only be read once.
 - The name of the interface identifies its data, so a renamed one starts empty.
 - A new version of an app can find items that an older version stored, which may not match its description.
@@ -133,6 +133,7 @@ The store:
 
 - answers as described under [Data](#data), except for `503`, which the root answers if it cannot reach the store
 - checks items against `state.fields`, adds `id`, and takes `user` from `context.identity`
+- decides what that user may do, from `context.identity`, `state` and its own data, and answers `403` if it refuses. A `GET` of all items can leave out those that the user may not see
 - keeps the data of every combination of `state.app` and `state.name` apart
 - keeps its files in `folders.data`, where they still are after a restart and for the next version
 - writes copies that can be restored to `folders.backup`, and can restore them. That can be a synchronised folder, so it never keeps files there that are in use
@@ -219,6 +220,7 @@ The root may create any number of instances of any app, also at the same time, a
 - lets the `handle` of that object pass the request on to the `handle` of the state store, with a `StateDescription`: the name of the app's package, and the `name` and `fields` from `wiring`. It never takes these from the request
 - answers `503` if there is no state store or it cannot be reached
 - lets every instance of the app reach the same state store
+- passes on the `Identity` it verified, and the answer of the store, including a `403`. It never decides what a user may do with the data
 
 There is one state store for all apps. The root:
 

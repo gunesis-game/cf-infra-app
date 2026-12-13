@@ -1,4 +1,7 @@
-/** The signed-in user. The root provides this after verifying it; an app never creates one. */
+/**
+ * The signed-in user. The root provides this after verifying it; an app never creates one.
+ * It tells who the user is, and nothing about what the user may do. The app and the state store decide that.
+ */
 export interface Identity {
   /** An ID that stays the same for this user. It is not a name to display. */
   readonly user: string;
