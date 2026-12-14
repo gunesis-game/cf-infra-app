@@ -10,7 +10,7 @@ import type { Context } from './context.ts';
  * The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of
  * them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and
  * it is the same for every instance. `Hydration` objects bring it back to the code of the app.
- * The one exception is the app that takes a `StateStore`: at most one instance of it exists at a time.
+ * The one exception is an app that takes a `StateStore`: at most one instance of it uses the same folders at a time.
  */
 export interface Bootstrap {
   /** Answers the request, or hands it over to the `handle` of a `Stateful` object. */

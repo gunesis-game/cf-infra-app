@@ -1,6 +1,6 @@
 {
   "name": "@gunesis-game/pnpm-plugin-cf-infra",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Configures a project as a plugin for a root project that runs on Cloudflare",
   "license": "MIT",

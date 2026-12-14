@@ -2,8 +2,12 @@ import type { Context } from './context.ts';
 import type { StateDescription } from './state-description.ts';
 
 /**
- * Brings the requests for the data of all apps to the one app that keeps it, the state keeper. An app that takes a
- * `Stateful` wants to keep data; the app that takes a `StateStore` is the one that keeps it. Most apps never use this.
+ * Brings the requests for the data of all apps to the one running app that keeps it, the state keeper. An app that
+ * takes a `Stateful` wants to keep data; an app that takes a `StateStore` can keep it. Most apps never use this.
+ *
+ * An app is the state keeper because it runs, not because it is installed. Any number of apps may take a `StateStore`,
+ * but at most one is the state keeper at a time. While it runs, another one that is started does not take its place:
+ * that one gets no requests for data, and only answers its own pages.
  *
  * The root implements this, never the app: the author only declares what the app needs to keep data in its own way,
  * in an exported interface without members of its own, in a file of `src/` other than the app's class:
@@ -17,12 +21,15 @@ import type { StateDescription } from './state-description.ts';
  * How data is kept is the decision of the author. The root does not choose or know it, and never reads, changes or
  * backs up the data. It can stop the app at any moment, also in the middle of a write, so write in a way that
  * survives that: with a database made for it, or to a new file that is then renamed over the old one.
- * At most one instance of the app exists at a time, so it is the only writer.
+ * At most one instance of the app uses the same folders at a time, so it is the only writer. An instance that is not the
+ * state keeper has folders of its own. Folders belong to the place where the app runs, so in another place it starts
+ * with the data that is there, which can be none.
  */
 export interface StateStore<Needs> {
   /**
-   * Returns which data the request is for, or undefined if it is for the app's own pages. Ask this first, because
-   * the URL of a request for data is one of the app that sent it, and says nothing here.
+   * Returns which data the request is for, or undefined if it is for the app's own pages. It is always undefined
+   * in an app that is not the state keeper now. Ask this first, because the URL of a request for data is one of the
+   * app that sent it, and says nothing here.
    * Pass the same `context` that `handle` got, because it only answers for one that the root made, not for a copy.
    *
    * The app answers a request for data as described in `Stateful`, except for the status 503: the root answers that

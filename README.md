@@ -82,7 +82,7 @@ The root creates the app and passes the data to its constructor; there is nothin
 
 What belongs to one request goes to `handle`, in one object that is described in `config/context.ts`.
 
-One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and it is the same for every instance. The one exception is the [state keeper](#state-keeper), which has at most one instance at a time.
+One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only the data behind `Stateful` objects is kept, and it is the same for every instance. The one exception is an app that takes a [`StateStore`](#state-keeper): at most one instance of it uses the same folders at a time.
 
 ### Data
 
@@ -133,7 +133,9 @@ return new Response(`You can see ${orders.length} orders, the first for ${orders
 
 ### State keeper
 
-The data of all apps is kept by one app, the state keeper. Most projects are not it, and skip this section. An app that takes a `Stateful` wants to keep data; the app that takes a `StateStore` is the one that keeps it. That is all that makes it the state keeper. It is otherwise an app like any other, with a `Bootstrap`, a `pathUrl`, and pages of its own if it wants them.
+The data of all apps is kept by one running app, the state keeper. Most projects cannot be it, and skip this section. An app that takes a `Stateful` wants to keep data; an app that takes a `StateStore` can keep it. It is otherwise an app like any other, with a `Bootstrap`, a `pathUrl`, and pages of its own if it wants them.
+
+**An app is the state keeper because it runs, not because it is installed.** Any number of apps may take a `StateStore`, and whoever runs one decides which. At most one is the state keeper at a time. While it runs, another one that is started does not take its place, whether that is the same app somewhere else or a different one. The other one gets no requests for data, but still answers its own pages. If none runs, there is no state keeper, and the data cannot be reached.
 
 `StateStore` only brings the requests. How the data is kept, in JSON files, SQLite or anything else, is the decision of the author. Because an app cannot reach anything outside itself unless the root lets it, the author declares what it needs for that:
 
@@ -162,13 +164,13 @@ export class FileStore implements Bootstrap {
 
   async handle(context: Context): Promise<Response> {
     const state = this.#files.describe(context);
-    if (state === undefined) return new Response('A page of the state keeper itself');
+    if (state === undefined) return new Response('A page of this app itself');
     // Answer the request for an item of state.name of state.app, with files in this.#files.needs.data.path.
   }
 }
 ```
 
-Call `describe` first, with the same `context` that `handle` got and not a copy. The URL of a request for data is the one that the other app got, so its path says nothing about what to do. If `Hydration` asks for all items, that is an ordinary `GET`.
+Call `describe` first, with the same `context` that `handle` got and not a copy. The URL of a request for data is the one that the other app got, so its path says nothing about what to do. If `Hydration` asks for all items, that is an ordinary `GET`. In an app that is not the state keeper now, `describe` always returns `undefined`.
 
 The state keeper:
 
@@ -179,15 +181,15 @@ The state keeper:
 - can read what its earlier versions wrote
 - makes backups, and can restore them
 
-**Only the state keeper reads and writes the data.** The root makes sure that each folder exists, and is the same one after a restart and for the next version. It never looks at what is in it, so nothing is checked, moved or backed up unless the state keeper does it.
+**Only the app itself reads and writes its folders.** The root makes sure that each folder exists, and is the same one after a restart and for the next version, as long as the app runs in the same place. It never looks at what is in it, so nothing is checked, moved or backed up unless the app does it.
 
 **It must survive a sudden stop.** It can be stopped at any moment, also in the middle of a write, for example when the computer shuts down. So use a database that is made for that, or write a new file and then rename it over the old one.
 
 A need is identified by its own name. Renaming `data` gives an empty folder, while renaming the interface `Files` loses nothing.
 
-At most one instance exists at a time, also while a new version is deployed, so it can use a mechanism that allows only one writer. It can still get many requests at the same time. Its own pages are answered by that same instance.
+At most one instance uses the same folders at a time, also while a new version is deployed, so the app can use a mechanism that allows only one writer. At most one instance gets the requests for data. It can still get many requests at the same time, and answers its own pages too. An instance that is not the state keeper, for example one that someone opened in a second place to see its pages, has folders of its own.
 
-Moving data from one state keeper to a different one is not covered, because each decides its own file format.
+Folders belong to the place where the app runs. Whoever runs it in another place, or runs a different app as the state keeper, starts with the data that is there, which can be none. Moving data is not covered, because each app decides its own file format.
 
 ### Addresses
 
@@ -268,9 +270,9 @@ wiring('/path/to/state-keeper');
 // }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful`, `hydration` and `stateStore`. Only the state keeper has a `stateStore`. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful`, `hydration` and `stateStore`. Only an app that takes a `StateStore` has a `stateStore`. It says what to pass to the constructor, not that the app is the state keeper. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
-The root may create any number of instances of any app except the state keeper, also at the same time, and send a request to any of them. If `stateful` is not empty, the root:
+The root may create any number of instances of any app, also at the same time, and send a request to any of them. The exception is an app that takes a `StateStore`: at most one instance for the same folders. If `stateful` is not empty, the root:
 
 - creates an object for each interface, and passes them to the constructor
 - lets the `handle` of that object pass the request on to the `handle` of the state keeper, and remembers for that `context` the `StateDescription`: the name of the app's package, and the `name` and `fields` from `wiring`. It never takes these from the request
@@ -287,14 +289,15 @@ For each interface in `hydration`, the root also creates an object and passes it
 
 So `StateStore` and the state keeper need nothing for this.
 
-There is one state keeper for all apps. The root:
+An app that takes a `StateStore` becomes the state keeper when it runs and its constructor gets that object, if there is no state keeper yet. The root:
 
-- finds it by `stateStore` in the `wiring` of the packages it installs. If two have that, it reports both, and does not choose
-- makes sure that at most one instance exists at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
-- passes an object for that interface to the constructor. Its `describe` returns the description that the root remembered for a `context`, and `undefined` for any other, so nobody can imitate a request of another app
-- gives it in `needs` what `stateStore.needs` lists, under the same names. For a `Folder` that is the path of a folder that exists, the same one for that name after a restart and for the next version, and that no other app can reach
+- installs any number of packages with a `stateStore` in their `wiring`, and treats them alike. It does not report that as a problem, and does not choose: whoever runs one does
+- lets at most one instance be the state keeper, for all apps together. While it runs, the root does not give its place to another one, and sends the other one no requests for data
+- makes sure that at most one instance uses the same folders at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
+- passes an object for that interface to the constructor of every instance. Its `describe` returns the description that the root remembered for a `context`, and `undefined` for any other, so nobody can imitate a request of another app
+- gives it in `needs` what `stateStore.needs` lists, under the same names. For a `Folder` that is the path of a folder that exists, the same one for that name after a restart and for the next version in the same place, and that no other app can reach. An instance that is not the state keeper gets folders of its own
 - never reads, writes, checks, moves or backs up what is in a folder, and does not delete it when the app is updated or removed
-- decides where the state keeper runs, where its folders are, and how requests reach it
+- decides where the folders are in the place where the app runs, and how requests reach the state keeper
 
 The root also decides how apps are deployed, together or separately, within these limits:
 
