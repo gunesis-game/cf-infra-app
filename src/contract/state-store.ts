@@ -7,9 +7,7 @@ import type { StateDescription } from './state-description.ts';
  *
  * An app is the state keeper because it runs, not because it is installed. Any number of apps may take a `StateStore`,
  * but at most one is the state keeper at a time. While it runs, another one that is started does not take its place:
- * that one gets no requests for data, and only answers its own pages. It does not take over by itself either when the
- * state keeper stops: there is none until someone starts one. A restart or a new version of the state keeper in the
- * same place keeps its place.
+ * that one gets no requests for data, and only answers its own pages.
  *
  * The root implements this, never the app: the author only declares what the app needs to keep data in its own way,
  * in an exported interface without members of its own, in a file of `src/` other than the app's class:
