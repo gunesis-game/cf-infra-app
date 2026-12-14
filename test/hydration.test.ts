@@ -93,7 +93,8 @@ for (const [parameters, expected] of [
 }
 
 test('the state keeper can get its own data back too', async (t) => {
-  const entry = app('files: Files, game: Game, savedGame: SavedGame', "import type { SavedGame } from './saved-game.ts';\nimport type { Files } from './files.ts';\n");
+  const entry = app('files: Files, game: Game, savedGame: SavedGame', "import type { SavedGame } from './saved-game.ts';\nimport type { Files } from './files.ts';\n")
+    .replace('{ Bootstrap }', '{ HubChannel }').replace('bootstrap.ts', 'hub-channel.ts').replace('implements Bootstrap', 'implements HubChannel');
   const dir = project(t, { 'files.ts': `${contract}export interface Files extends StateStore<{}> {}\n` }, entry);
   await new Fixtures(t).configure(dir);
   assert.equal(wiring(dir).stateStore?.name, 'Files');

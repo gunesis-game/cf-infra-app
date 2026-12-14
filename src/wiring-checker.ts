@@ -15,13 +15,23 @@ export class WiringChecker {
   readonly #hydrationInterface: string;
   readonly #storeInterface: string;
   readonly #mountInterface: string;
+  readonly #channels: Map<string, 'group' | 'hub'>;
 
-  constructor(contractDir: string, statefulInterface: string, hydrationInterface: string, storeInterface: string, mountInterface: string) {
+  /** Takes the kind of channel of each entry interface that has one. */
+  constructor(
+    contractDir: string,
+    statefulInterface: string,
+    hydrationInterface: string,
+    storeInterface: string,
+    mountInterface: string,
+    channels: Map<string, 'group' | 'hub'>,
+  ) {
     this.#contractDir = contractDir;
     this.#statefulInterface = statefulInterface;
     this.#hydrationInterface = hydrationInterface;
     this.#storeInterface = storeInterface;
     this.#mountInterface = mountInterface;
+    this.#channels = channels;
   }
 
   /** Takes the file of every interface of the contract, because the app's own interfaces must have other names. */
@@ -39,6 +49,7 @@ export class WiringChecker {
       ...hydrations.flatMap((found, index) => this.#checkHydration(found, hydrations.slice(0, index), data).map((problem) => `./${found.file}: ${problem}`)),
       ...stores.slice(1).map(({ name, file }) => `./${file}: ${name} extends ${this.#storeInterface}, and so does ${stores[0].name} in ./${stores[0].file}; a package can only have one`),
       ...entries.flatMap((entry) => this.#checkParameters(entry, own, contract).map((problem) => `./${entry.file}: ${problem}`)),
+      ...entries.flatMap((entry) => this.#checkChannel(entry, stores)),
       ...this.#checkClasses(classes, own, contract),
     ];
   }
@@ -51,7 +62,19 @@ export class WiringChecker {
       const stateful = this.#source(found, data)?.name;
       return stateful === undefined ? [] : [{ name: found.name, file: found.file, stateful }];
     });
-    return { app, stateful: data, hydration, ...(stores.length > 0 && { stateStore: stores[0] }) };
+    const channel = this.#channel(entry);
+    return { app, ...(channel && { channel }), stateful: data, hydration, ...(stores.length > 0 && { stateStore: stores[0] }) };
+  }
+
+  #channel({ implemented }: FoundClass): 'group' | 'hub' | undefined {
+    return implemented.map((name) => this.#channels.get(name)).find((channel) => channel !== undefined);
+  }
+
+  /** Only one app keeps the data at a time, which is the rule of a hub. */
+  #checkChannel({ name, file, implemented }: FoundClass, stores: FoundStore[]): string[] {
+    const hubs = [...this.#channels.keys()].filter((type) => this.#channels.get(type) === 'hub');
+    if (stores.length === 0 || implemented.some((type) => hubs.includes(type))) return [];
+    return [`./${file}: ${name} must implement ${hubs.join(' or ')} instead of ${implemented.join(' and ')}, because ${stores[0].name} extends ${this.#storeInterface}`];
   }
 
   /** Returns the data that an interface brings back, if the app has it. */

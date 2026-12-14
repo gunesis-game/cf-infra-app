@@ -12,9 +12,9 @@ import type { StateStore } from '../config/state-store.ts';
 import type { Stateful } from '../config/stateful.ts';
 `;
 const store = (needs = '{ data: Folder; backup: Folder }', name = 'Files'): string => `${imports}export interface ${name} extends StateStore<${needs}> {}\n`;
-const app = (parameters = 'files: Files', more = ''): string => `import type { Bootstrap } from '../config/bootstrap.ts';
+const app = (parameters = 'files: Files', more = ''): string => `import type { HubChannel } from '../config/hub-channel.ts';
 ${imports}import type { Files } from './files.ts';
-${more}export class FileStore implements Bootstrap {
+${more}export class FileStore implements HubChannel {
   constructor(${parameters}) {}
   async handle() { return new Response(); }
 }
@@ -39,6 +39,7 @@ for (const [needs, names] of [
     assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
     assert.deepEqual(wiring(dir), {
       app: { name: 'FileStore', file: 'src/app.ts', takes: ['Files'] },
+      channel: 'hub',
       stateful: [],
       hydration: [],
       stateStore: { name: 'Files', file: 'src/files.ts', needs: names.map((name) => ({ name, kind: 'Folder' })) },
@@ -103,7 +104,7 @@ test('the interface cannot be in the file of the app', async (t) => {
 });
 
 test('rejects an app that implements StateStore itself, as in older versions', async (t) => {
-  const own = app('').replace('implements Bootstrap', 'implements Bootstrap, StateStore');
+  const own = app('').replace('implements HubChannel', 'implements HubChannel, StateStore');
   await assert.rejects(new Fixtures(t).configure(project(t, {}, own)), /FileStore cannot implement StateStore, because the root does/);
 });
 

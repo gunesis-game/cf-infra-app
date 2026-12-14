@@ -51,6 +51,7 @@ export class EntryChecker {
       }
       // The root takes the only export, so that the class can have any name.
       if (classes.length > 0) problems.push(`"${label}" is not allowed; only export one class per file`);
+      if (implemented.length > 1) problems.push(`"${label}" implements ${implemented.join(' and ')}; it can only implement one of them`);
       const open = match.index + declaration[0].length;
       const body = this.#masker.maskNested(code.slice(open, top.indexOf('}', open)));
       for (const name of implemented) {
@@ -63,7 +64,7 @@ export class EntryChecker {
       if (parameters === undefined && /\bextends\b/.test(heritage)) {
         problems.push(`"${label}" extends a class, so it needs a constructor of its own that shows what the root must pass`);
       }
-      classes.push({ name, file, parameters: parameters ?? [] });
+      classes.push({ name, file, implemented, parameters: parameters ?? [] });
     }
     // Files that implement nothing are the project's own business; they may export anything.
     return { problems: classes.length === 0 ? [] : problems, classes };
@@ -72,11 +73,11 @@ export class EntryChecker {
   /** Returns the contract interfaces in the part of a class declaration before its body. */
   #implemented(heritage: string, imported: Map<string, Imported>, interfaces: Map<string, ContractInterface>): string[] {
     const names = /\bimplements\s+(.+)$/s.exec(heritage)?.[1].split(',') ?? [];
-    return names.flatMap((name) => {
+    return [...new Set(names.flatMap((name) => {
       const origin = imported.get(name.trim());
       const known = origin && interfaces.get(origin.name);
       return known && origin.file === `${this.#contractDir}/${known.file}` ? [origin.name] : [];
-    });
+    }))];
   }
 
   #declares(classBody: string, member: string): boolean {

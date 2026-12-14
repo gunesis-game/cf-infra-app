@@ -1,7 +1,8 @@
 import type { Context } from './context.ts';
 
 /**
- * The entry point of an app, and the only interface that an app implements; the root provides the rest.
+ * The entry point of an app. The app's class implements exactly one interface: this one, or `GroupChannel` or
+ * `HubChannel`, which extend it and also put the app on a channel. The root provides the rest.
  * The root creates the app, and gives its constructor what it asks for: every interface of the app that extends
  * `Stateful`, `Hydration` or `StateStore`, each exactly once, and `Mount` if it wants that. The order is free, and it
  * can take nothing else.

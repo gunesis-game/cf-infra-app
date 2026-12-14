@@ -37,8 +37,9 @@ const contractDir = 'config';
 const sourceDir = 'src';
 /** The package.json field for the contract version and what the author declares. */
 const marker = 'cfInfra';
-/** The interface that apps implement, and the ones that the root passes to their constructors. */
+/** The interface that apps implement, the ones that they can implement instead to be on a channel, and the ones that the root passes to their constructors. */
 const entryInterface = 'Bootstrap';
+const channels = new Map<string, 'group' | 'hub'>([['GroupChannel', 'group'], ['HubChannel', 'hub']]);
 const statefulInterface = 'Stateful';
 const hydrationInterface = 'Hydration';
 const storeInterface = 'StateStore';
@@ -66,10 +67,11 @@ const finder = new ImplementationFinder(
     hydrationInterface,
     storeInterface,
   ),
-  new WiringChecker(contractDir, statefulInterface, hydrationInterface, storeInterface, mountInterface),
+  new WiringChecker(contractDir, statefulInterface, hydrationInterface, storeInterface, mountInterface, channels),
   contractDir,
   sourceDir,
   entryInterface,
+  [...channels.keys()],
 );
 const sources = new SourceChecker(files, masker, sourceDir);
 const record = new AppliedRecord(files, `${contractDir}/cf-infra.json`);
@@ -94,9 +96,9 @@ const configurer = new PluginConfigurer(
 export const check = (dir: string): string[] => checker.check(dir);
 
 /**
- * For the root: returns the class of the published package that it has to create, what its constructor takes, the data
- * that is kept for the app and brought back to it, and what the app needs if it keeps the data of all apps. It reads
- * the source without running it, and throws an error if it finds problems.
+ * For the root: returns the class of the published package that it has to create, what its constructor takes, the kind
+ * of channel that the app is on, the data that is kept for the app and brought back to it, and what the app needs if it
+ * can keep the data of all apps. It reads the source without running it, and throws an error if it finds problems.
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 

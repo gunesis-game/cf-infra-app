@@ -5,9 +5,10 @@ import type { StateDescription } from './state-description.ts';
  * Brings the requests for the data of all apps to the one running app that keeps it, the state keeper. An app that
  * takes a `Stateful` wants to keep data; an app that takes a `StateStore` can keep it. Most apps never use this.
  *
- * An app is the state keeper because it runs, not because it is installed. Any number of apps may take a `StateStore`,
- * but at most one is the state keeper at a time. While it runs, another one that is started does not take its place:
- * that one gets no requests for data, and only answers its own pages.
+ * An app is the state keeper because it runs, not because it is installed. Any number of apps may take a `StateStore`.
+ * Their classes implement `HubChannel` instead of `Bootstrap`, and they are all on the same channel, so its rule says
+ * who the state keeper is: the one subscriber. While it runs, another one that is started does not take its place: that one
+ * gets no requests for data, and only answers its own pages.
  *
  * The root implements this, never the app: the author only declares what the app needs to keep data in its own way,
  * in an exported interface without members of its own, in a file of `src/` other than the app's class:
@@ -16,7 +17,7 @@ import type { StateDescription } from './state-description.ts';
  *
  * The author chooses the names, and may need nothing: `StateStore<{}>`. `Folder` is the only kind of need. The name
  * of a need identifies it, so a renamed one gives an empty folder; the interface can be renamed safely.
- * A package has at most one of these interfaces, and the constructor of its Bootstrap class takes it exactly once.
+ * A package has at most one of these interfaces, and the constructor of its HubChannel class takes it exactly once.
  *
  * How data is kept is the decision of the author. The root does not choose or know it, and never reads, changes or
  * backs up the data. It can stop the app at any moment, also in the middle of a write, so write in a way that
@@ -27,9 +28,9 @@ import type { StateDescription } from './state-description.ts';
  */
 export interface StateStore<Needs> {
   /**
-   * Returns which data the request is for, or undefined if it is for the app's own pages. It is always undefined
-   * in an app that is not the state keeper now. Ask this first, because the URL of a request for data is one of the
-   * app that sent it, and says nothing here.
+   * Returns which data the request is for, or undefined if it is not a request for data, such as one for the app's own
+   * pages. It is always undefined in an app that is not the state keeper now. Ask this first, because the URL of a
+   * request for data is one of the app that sent it, and says nothing here.
    * Pass the same `context` that `handle` got, because it only answers for one that the root made, not for a copy.
    *
    * The app answers a request for data as described in `Stateful`, except for the status 503: the root answers that

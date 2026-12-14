@@ -47,7 +47,7 @@ Then, in each project:
    export interface Orders extends Stateful<{ product: string }> {}
    ```
 
-5. Implement `Bootstrap` in a class in `src/`. It decides who answers a request.
+5. Implement `Bootstrap` in a class in `src/`, or one of the two interfaces that extend it if the app is on a [channel](#channels). It decides who answers a request.
 
    ```ts
    // src/app.ts
@@ -131,11 +131,41 @@ return new Response(`You can see ${orders.length} orders, the first for ${orders
 - Each interface that extends `Stateful` can have one of these, and needs none if the app only hands requests over.
 - Saving works as before, with the request that the app got. There is no way yet to save something that the app works out itself.
 
+### Channels
+
+An app normally only gets requests for its own address. A channel also delivers messages to the running instances of an app that are subscribed to it, wherever they are. The author declares that, by implementing one of these instead of `Bootstrap`:
+
+| | `GroupChannel` | `HubChannel` |
+|---|---|---|
+| Subscribers | Any number | One at a time. A second one is refused as long as the first is there |
+| A message goes to | Every subscriber | That subscriber |
+| The answer | The first one. Later ones are dropped | The one of that subscriber |
+
+```ts
+import type { Context } from '../config/context.ts';
+import type { GroupChannel } from '../config/group-channel.ts';
+
+export class App implements GroupChannel {
+  async handle(context: Context): Promise<Response> {
+    return new Response(`Hello ${context.identity.email}`);
+  }
+}
+```
+
+- The class implements exactly one of `Bootstrap`, `GroupChannel` and `HubChannel`, so an app is on one channel at most. With `Bootstrap` it is on none.
+- There are no other methods. A message is a request that arrives through `handle`, and the rest of the class is as described above.
+- **`context.identity` is the sender**, verified by the root and never taken from the message. That can be someone else than the user of the place where the app runs, so the app decides whether to act.
+- A channel only has rules for delivery. It does not say what an app does with a message, and it is not tied to users or places: everyone who is subscribed gets it. What a channel is called, and when a running app is subscribed, is up to the root.
+- Nothing is kept. If nobody is subscribed, the sender is told so at once, and the message is not delivered later.
+- **With a `GroupChannel`, every subscriber handles the message**, so work that changes something can happen more than once. If each of them adds an item, there are as many items as subscribers. Dropping an answer does not undo that.
+- Every subscriber of a `GroupChannel` sees the whole message and who sent it.
+- A second instance of an app with a `HubChannel` is only refused by the channel. It runs, and answers its own pages.
+
 ### State keeper
 
-The data of all apps is kept by one running app, the state keeper. Most projects cannot be it, and skip this section. An app that takes a `Stateful` wants to keep data; an app that takes a `StateStore` can keep it. It is otherwise an app like any other, with a `Bootstrap`, a `pathUrl`, and pages of its own if it wants them.
+The data of all apps is kept by one running app, the state keeper. Most projects cannot be it, and skip this section. An app that takes a `Stateful` wants to keep data; an app that takes a `StateStore` can keep it. Its class implements [`HubChannel`](#channels). It is otherwise an app like any other, with a `pathUrl`, and pages of its own if it wants them.
 
-**An app is the state keeper because it runs, not because it is installed.** Any number of apps may take a `StateStore`, and whoever runs one decides which. At most one is the state keeper at a time. While it runs, another one that is started does not take its place, whether that is the same app somewhere else or a different one. The other one gets no requests for data, but still answers its own pages. If none runs, there is no state keeper, and the data cannot be reached.
+**An app is the state keeper because it runs, not because it is installed.** Any number of apps may take a `StateStore`, and whoever runs one decides which. All of them are on the same channel, so the rule of `HubChannel` decides who the state keeper is: the one subscriber. While it runs, another one that is started does not take its place, whether that is the same app somewhere else or a different one. The other one gets no requests for data, but still answers its own pages. If none runs, there is no state keeper, and the data cannot be reached.
 
 `StateStore` only brings the requests. How the data is kept, in JSON files, SQLite or anything else, is the decision of the author. Because an app cannot reach anything outside itself unless the root lets it, the author declares what it needs for that:
 
@@ -151,11 +181,11 @@ export interface Files extends StateStore<{ data: Folder; backup: Folder }> {}
 
 ```ts
 // src/file-store.ts
-import type { Bootstrap } from '../config/bootstrap.ts';
 import type { Context } from '../config/context.ts';
+import type { HubChannel } from '../config/hub-channel.ts';
 import type { Files } from './files.ts';
 
-export class FileStore implements Bootstrap {
+export class FileStore implements HubChannel {
   readonly #files: Files;
 
   constructor(files: Files) {
@@ -193,7 +223,7 @@ Folders belong to the place where the app runs. Whoever runs it in another place
 
 ### Addresses
 
-`mount.pathUrl` is the app's real address, with the declared path and the root's host. Use it to build links: `new URL('list', mount.pathUrl)`. `request.url` is the real URL too, including the path, and the app only gets requests below its path, apart from the requests for data that the state keeper gets. Do not store or hard-code the host, because the root may choose another one in a later deployment.
+`mount.pathUrl` is the app's real address, with the declared path and the root's host. Use it to build links: `new URL('list', mount.pathUrl)`. `request.url` is the real URL too, including the path, and the app only gets requests below its path, apart from messages on its [channel](#channels), such as the requests for data that the state keeper gets. Do not store or hard-code the host, because the root may choose another one in a later deployment.
 
 The root decides which module formats it accepts, in the project and in its dependencies, and may refuse an app when it builds it. The plugin does not check this.
 
@@ -208,19 +238,19 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`; the root finds the interfaces that extend `Stateful`, `Hydration` or `StateStore` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `Stateful`, `Hydration` or `StateStore` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
 pnpm fails with an explanation if the project:
 
 - has a `bin` entry or a `start` script
-- has no class that implements `Bootstrap`, or two
-- has a `Bootstrap` class whose constructor breaks the rules above, or that extends another class without a constructor of its own
-- exports anything else from the file of the `Bootstrap` class
+- has no class that implements `Bootstrap`, `GroupChannel` or `HubChannel`, or two, or one that implements more than one of them
+- has such a class whose constructor breaks the rules above, or that extends another class without a constructor of its own
+- exports anything else from the file of that class
 - has an interface that extends `Stateful`, `Hydration` or `StateStore` and is not exported with `export interface`, has members of its own, extends anything else, describes its items or needs in another way than above, or has the name of another such interface or of one in `config/`
 - has an interface that extends `Hydration` and does not name one interface of the same package that extends `Stateful`, or two that name the same one
-- has two interfaces that extend `StateStore`
+- has two interfaces that extend `StateStore`, or has one while its class does not implement `HubChannel`
 - has a class that implements `Stateful`, `Hydration` or `StateStore`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
@@ -239,7 +269,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app only implements `Bootstrap`. The root implements all other interfaces, including `Stateful`, `Hydration` and `StateStore`. An app may have its own classes that implement those, except these three, for example to wrap the logger, but the root never sees them.
+An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `Stateful`, `Hydration` and `StateStore`. An app may have its own classes that implement those, except these three, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -260,6 +290,7 @@ wiring('/path/to/lobby');
 wiring('/path/to/state-keeper');
 // {
 //   app: { name: 'FileStore', file: 'src/file-store.ts', takes: ['Files'] },
+//   channel: 'hub',
 //   stateful: [],
 //   hydration: [],
 //   stateStore: {
@@ -270,7 +301,7 @@ wiring('/path/to/state-keeper');
 // }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful`, `hydration` and `stateStore`. Only an app that takes a `StateStore` has a `stateStore`. It says what to pass to the constructor, not that the app is the state keeper. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
+`channel` is `'group'` for a `GroupChannel`, `'hub'` for a `HubChannel`, and absent for an app that is on no channel. `takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `stateful`, `hydration` and `stateStore`. Only an app that takes a `StateStore` has a `stateStore`. It says what to pass to the constructor, not that the app is the state keeper. For a list, `type` is the type of what is in it. Use `wiring` after `check`; it throws an error if the app has problems.
 
 The root may create any number of instances of any app, also at the same time, and send a request to any of them. The exception is an app that takes a `StateStore`: at most one instance for the same folders. If `stateful` is not empty, the root:
 
@@ -289,10 +320,18 @@ For each interface in `hydration`, the root also creates an object and passes it
 
 So `StateStore` and the state keeper need nothing for this.
 
-An app that takes a `StateStore` becomes the state keeper when it runs and its constructor gets that object, if there is no state keeper yet. The root:
+If there is a `channel`, the root delivers messages to the instances that are subscribed, through their `handle`. It decides what the channel is called and when a running app is subscribed. The root:
+
+- gives a message to every subscriber of a `'group'`, returns the first answer to the sender, and drops later ones
+- lets a `'hub'` have one subscriber at a time, gives it every message, and returns its answer. It refuses a second one as long as the first is there, and still lets that one answer its own pages
+- passes the sender in `context.identity`. It verifies who that is, and never takes it from the message
+- tells the sender at once if nobody is subscribed, and does not keep the message
+- does not deliver messages to an app without a `channel`
+
+An app that takes a `StateStore` is always on a `'hub'`, and the root puts all of these apps on the same one. Its subscriber is the state keeper, and the requests for data are messages on it. So an app becomes the state keeper when it runs, if there is none yet. The root:
 
 - installs any number of packages with a `stateStore` in their `wiring`, and treats them alike. It does not report that as a problem, and does not choose: whoever runs one does
-- lets at most one instance be the state keeper, for all apps together. While it runs, the root does not give its place to another one, and sends the other one no requests for data
+- applies the rule of the `'hub'` to all of them together, so at most one instance is the state keeper
 - makes sure that at most one instance uses the same folders at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
 - passes an object for that interface to the constructor of every instance. Its `describe` returns the description that the root remembered for a `context`, and `undefined` for any other, so nobody can imitate a request of another app
 - gives it in `needs` what `stateStore.needs` lists, under the same names. For a `Folder` that is the path of a folder that exists, the same one for that name after a restart and for the next version in the same place, and that no other app can reach. An instance that is not the state keeper gets folders of its own
