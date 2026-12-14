@@ -4,16 +4,21 @@ import type { Bootstrap } from './bootstrap.ts';
  * Implement this instead of `Bootstrap` to put the app on a channel with any number of subscribers. Each gets every
  * message, and the first answer goes back to the sender. Later answers are dropped.
  *
- * A subscriber is a running instance of the app. A message is a request that arrives through `handle`, like any other.
- * A channel only has rules for delivery: what the app does with a message is its own decision. What the channel is
- * called, and when a running app is subscribed to it, is up to the root. It is not tied to users or places: everyone
- * who is subscribed gets the message.
+ *   export class App implements GroupChannel<'notes'> { ... }
+ *
+ * The author chooses the name, a fixed text. Apps that use the same name are on the same channel, whatever package
+ * they come from. A name is either a group or a hub at any moment: while a running app is subscribed to it as a
+ * `HubChannel`, this one is refused. It then gets no messages, but still runs and answers its own pages.
+ *
+ * A subscriber is a running instance of the app. A message arrives through `handle`, like a request, and what `handle`
+ * returns is the answer. A `StateConsumer` gives what was sent, and a `StateProducer` sends. When a running app is
+ * subscribed is up to the root. A channel is not tied to users or places: everyone who is subscribed gets the message.
  *
  * - `context.identity` is the sender, verified by the root and never taken from the message. That can be someone else
  *   than the user of the place where the app runs, so the app decides whether to act.
  * - Every subscriber handles the message, so work that changes something can happen more than once. Dropping an answer
  *   does not undo that work.
  * - Every subscriber sees the whole message and who sent it.
- * - Nothing is kept. If nobody is subscribed, the sender is told so at once, and the message is not delivered later.
+ * - The root keeps nothing. If nobody is subscribed, the sender is told so at once, and the message is not delivered later.
  */
-export interface GroupChannel extends Bootstrap {}
+export interface GroupChannel<Name extends string> extends Bootstrap {}

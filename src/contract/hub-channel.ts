@@ -5,14 +5,18 @@ import type { Bootstrap } from './bootstrap.ts';
  * message, and its answer goes back to the sender. A second one is refused as long as the first is there: it gets no
  * messages, but still runs and answers its own pages.
  *
- * A subscriber is a running instance of the app. A message is a request that arrives through `handle`, like any other.
- * A channel only has rules for delivery: what the app does with a message is its own decision. What the channel is
- * called, and when a running app is subscribed to it, is up to the root. It is not tied to users or places.
+ *   export class App implements HubChannel<'notes'> { ... }
+ *
+ * The author chooses the name, a fixed text. Apps that use the same name are on the same channel, whatever package
+ * they come from, and apps with another name are not in each other's way. A name is either a group or a hub at any
+ * moment: while a running app is subscribed to it as a `GroupChannel`, this one is refused too.
+ *
+ * A subscriber is a running instance of the app. A message arrives through `handle`, like a request, and what `handle`
+ * returns is the answer. A `StateConsumer` gives what was sent, and a `StateProducer` sends. When a running app is
+ * subscribed is up to the root. A channel is not tied to users or places.
  *
  * - `context.identity` is the sender, verified by the root and never taken from the message. That can be someone else
  *   than the user of the place where the app runs, so the app decides whether to act.
- * - Nothing is kept. If nobody is subscribed, the sender is told so at once, and the message is not delivered later.
- *
- * An app that takes a `StateStore` must implement this.
+ * - The root keeps nothing. If nobody is subscribed, the sender is told so at once, and the message is not delivered later.
  */
-export interface HubChannel extends Bootstrap {}
+export interface HubChannel<Name extends string> extends Bootstrap {}

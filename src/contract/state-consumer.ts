@@ -1,0 +1,25 @@
+import type { Context } from './context.ts';
+
+/**
+ * Gives an app the state that was sent to its channel. The root implements this, never the app: an author only declares
+ * it, in an exported interface without members of its own, in a file of `src/` other than the app's class:
+ *
+ *   export interface Incoming extends StateConsumer {}
+ *
+ * The app's class must implement `GroupChannel` or `HubChannel`, which names the channel. A package has at most one of
+ * these interfaces, and the constructor of its class takes it exactly once.
+ *
+ * It does not fetch anything. An app gets what is sent while it is subscribed, and the root keeps nothing. An app that
+ * wants something back after a restart sends a message itself, and an app that kept it can answer. What such a message
+ * says is between their authors.
+ */
+export interface StateConsumer {
+  /**
+   * Returns what the producer sent, unchanged: text as text, and bytes as bytes. Returns undefined if this is not a
+   * message but an ordinary request to the app's own address. Empty state is not undefined, so compare with that.
+   *
+   * Pass the same `context` that `handle` got, not a copy. `context.identity` and `context.senderApp` say who sent it,
+   * and what `handle` returns is the answer. Nobody has checked the state itself, so check it before using it.
+   */
+  consume(context: Context): Promise<string | Uint8Array | undefined>;
+}

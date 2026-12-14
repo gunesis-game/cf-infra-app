@@ -1,8 +1,5 @@
 import type { ConstructorParameter } from './constructor-parameter.ts';
-import type { DeclaredHydration } from './declared-hydration.ts';
 import type { FoundClass } from './found-class.ts';
-import type { FoundData } from './found-data.ts';
-import type { FoundStore } from './found-store.ts';
 import type { ImplementingClass } from './implementing-class.ts';
 import type { Imported } from './imported.ts';
 import type { RootInterface } from './root-interface.ts';
@@ -11,111 +8,74 @@ import type { Wiring } from './wiring.ts';
 /** Works out what the root passes to an app, and checks that it can. */
 export class WiringChecker {
   readonly #contractDir: string;
-  readonly #statefulInterface: string;
-  readonly #hydrationInterface: string;
-  readonly #storeInterface: string;
+  readonly #producerInterface: string;
+  readonly #consumerInterface: string;
+  readonly #folderInterface: string;
   readonly #mountInterface: string;
-  readonly #channels: Map<string, 'group' | 'hub'>;
+  readonly #channelInterfaces: string[];
 
-  /** Takes the kind of channel of each entry interface that has one. */
+  /** Takes the interfaces that an app can extend or take, and the ones that its class can implement to be on a channel. */
   constructor(
     contractDir: string,
-    statefulInterface: string,
-    hydrationInterface: string,
-    storeInterface: string,
+    producerInterface: string,
+    consumerInterface: string,
+    folderInterface: string,
     mountInterface: string,
-    channels: Map<string, 'group' | 'hub'>,
+    channelInterfaces: string[],
   ) {
     this.#contractDir = contractDir;
-    this.#statefulInterface = statefulInterface;
-    this.#hydrationInterface = hydrationInterface;
-    this.#storeInterface = storeInterface;
+    this.#producerInterface = producerInterface;
+    this.#consumerInterface = consumerInterface;
+    this.#folderInterface = folderInterface;
     this.#mountInterface = mountInterface;
-    this.#channels = channels;
+    this.#channelInterfaces = channelInterfaces;
   }
 
   /** Takes the file of every interface of the contract, because the app's own interfaces must have other names. */
-  check(
-    entries: FoundClass[],
-    classes: ImplementingClass[],
-    data: FoundData[],
-    hydrations: DeclaredHydration[],
-    stores: FoundStore[],
-    contract: Map<string, string>,
-  ): string[] {
-    const own = this.#own(data, hydrations, stores);
+  check(entries: FoundClass[], classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>): string[] {
+    const consumers = this.#extending(own, this.#consumerInterface);
     return [
       ...own.flatMap((found, index) => this.#checkName(found, own.slice(0, index), contract).map((problem) => `./${found.file}: ${problem}`)),
-      ...hydrations.flatMap((found, index) => this.#checkHydration(found, hydrations.slice(0, index), data).map((problem) => `./${found.file}: ${problem}`)),
-      ...stores.slice(1).map(({ name, file }) => `./${file}: ${name} extends ${this.#storeInterface}, and so does ${stores[0].name} in ./${stores[0].file}; a package can only have one`),
+      ...consumers.slice(1).map(({ name, file }) => `./${file}: ${name} extends ${this.#consumerInterface}, and so does ${consumers[0].name} in ./${consumers[0].file}; a package can only have one`),
       ...entries.flatMap((entry) => this.#checkParameters(entry, own, contract).map((problem) => `./${entry.file}: ${problem}`)),
-      ...entries.flatMap((entry) => this.#checkChannel(entry, stores)),
+      ...entries.flatMap((entry) => this.#checkChannel(entry, consumers)),
       ...this.#checkClasses(classes, own, contract),
     ];
   }
 
-  wire(entry: FoundClass, data: FoundData[], hydrations: DeclaredHydration[], stores: FoundStore[], contract: Map<string, string>): Wiring {
-    const own = this.#own(data, hydrations, stores);
+  wire(entry: FoundClass, own: RootInterface[], contract: Map<string, string>): Wiring {
     const takes = entry.parameters.flatMap((parameter) => this.#resolve(parameter.type, own, contract) ?? []);
-    const app = { name: entry.name, file: entry.file, takes };
-    const hydration = hydrations.flatMap((found) => {
-      const stateful = this.#source(found, data)?.name;
-      return stateful === undefined ? [] : [{ name: found.name, file: found.file, stateful }];
-    });
-    const channel = this.#channel(entry);
-    return { app, ...(channel && { channel }), stateful: data, hydration, ...(stores.length > 0 && { stateStore: stores[0] }) };
+    const [consumer] = this.#extending(own, this.#consumerInterface);
+    return {
+      app: { name: entry.name, file: entry.file, takes },
+      ...(entry.channel && { channel: entry.channel }),
+      producers: this.#extending(own, this.#producerInterface).map(({ name, file, channel }) => ({ name, file, channel })),
+      ...(consumer && { consumer: { name: consumer.name, file: consumer.file } }),
+      folders: this.#extending(own, this.#folderInterface).map(({ name, file }) => ({ name, file })),
+    };
   }
 
-  #channel({ implemented }: FoundClass): 'group' | 'hub' | undefined {
-    return implemented.map((name) => this.#channels.get(name)).find((channel) => channel !== undefined);
+  #extending(own: RootInterface[], type: string): RootInterface[] {
+    return own.filter(({ parent }) => parent === type);
   }
 
-  /** Only one app keeps the data at a time, which is the rule of a hub. */
-  #checkChannel({ name, file, implemented }: FoundClass, stores: FoundStore[]): string[] {
-    const hubs = [...this.#channels.keys()].filter((type) => this.#channels.get(type) === 'hub');
-    if (stores.length === 0 || implemented.some((type) => hubs.includes(type))) return [];
-    return [`./${file}: ${name} must implement ${hubs.join(' or ')} instead of ${implemented.join(' and ')}, because ${stores[0].name} extends ${this.#storeInterface}`];
-  }
-
-  /** Returns the data that an interface brings back, if the app has it. */
-  #source({ stateful }: DeclaredHydration, data: FoundData[]): FoundData | undefined {
-    return data.find(({ name, file }) => name === stateful?.name && file === stateful.file);
-  }
-
-  #checkHydration(found: DeclaredHydration, earlier: DeclaredHydration[], data: FoundData[]): string[] {
-    const source = this.#source(found, data);
-    if (source === undefined) {
-      return [`${found.name} cannot bring back "${found.text}"; it must name one interface of this package that extends ${this.#statefulInterface}, ` +
-        `such as "${this.#hydrationInterface}<Orders>", imported from the file that declares it`];
-    }
-    const other = earlier.find((hydration) => this.#source(hydration, data) === source);
-    return other === undefined ? [] : [`${found.name} brings back ${source.name}, and so does ${other.name} in ./${other.file}; one is enough`];
-  }
-
-  #own(data: FoundData[], hydrations: DeclaredHydration[], stores: FoundStore[]): RootInterface[] {
-    return [
-      ...data.map(({ name, file }) => ({ name, file, parent: this.#statefulInterface })),
-      ...hydrations.map(({ name, file }) => ({ name, file, parent: this.#hydrationInterface })),
-      ...stores.map(({ name, file }) => ({ name, file, parent: this.#storeInterface })),
-    ];
+  /** An app that is on no channel never gets a message. */
+  #checkChannel({ name, file, implemented, channel }: FoundClass, consumers: RootInterface[]): string[] {
+    if (consumers.length === 0 || channel !== undefined) return [];
+    return [`./${file}: ${name} must implement ${this.#channelInterfaces.join(' or ')} instead of ${implemented.join(' and ')}, because ${consumers[0].name} extends ${this.#consumerInterface}`];
   }
 
   /** Reports classes that implement what only the root may implement. */
   #checkClasses(classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>): string[] {
-    const instead = new Map([
-      [this.#statefulInterface, 'describe the data'],
-      [this.#hydrationInterface, 'name the data to bring back'],
-      [this.#storeInterface, 'describe what the app needs to keep data'],
-    ]);
-    const parents = [...instead.keys()].map((name) => ({ name, file: contract.get(name), parent: name }));
+    const parents = [this.#producerInterface, this.#consumerInterface, this.#folderInterface].map((name) => ({ name, file: contract.get(name), parent: name }));
     return classes.flatMap(({ name, file, implemented }) => implemented.flatMap((type) => {
       const reserved = [...parents, ...own].find((other) => other.file === type.file && other.name === type.name);
       if (reserved === undefined) return [];
-      return [`./${file}: ${name || 'a class'} cannot implement ${type.name}, because the root does; ${instead.get(reserved.parent)} in an interface that extends ${reserved.parent}`];
+      return [`./${file}: ${name || 'a class'} cannot implement ${type.name}, because the root does; the app can take an interface that extends ${reserved.parent} in its constructor`];
     }));
   }
 
-  /** The name says what the constructor takes, and identifies stored data. */
+  /** The name says what the constructor takes, and identifies a folder. */
   #checkName({ name, parent }: RootInterface, earlier: RootInterface[], contract: Map<string, string>): string[] {
     const problems: string[] = [];
     if (contract.has(name)) problems.push(`${name} extends ${parent}, so it cannot have the name of an interface in ${this.#contractDir}/`);
@@ -141,8 +101,8 @@ export class WiringChecker {
   }
 
   #refusal({ name }: FoundClass, { text }: ConstructorParameter): string {
-    return `${name} cannot take "${text}" in its constructor; it can only take ${this.#mountInterface} and interfaces that extend ${this.#statefulInterface}, ${this.#hydrationInterface} or ${this.#storeInterface}, ` +
-      'written as a name and a type, such as "orders: Orders", with the type imported from the file that declares it';
+    return `${name} cannot take "${text}" in its constructor; it can only take ${this.#mountInterface} and interfaces that extend ${this.#producerInterface}, ${this.#consumerInterface} or ${this.#folderInterface}, ` +
+      'written as a name and a type, such as "notes: Notes", with the type imported from the file that declares it';
   }
 
   /** Returns the name of what the root passes, or undefined if it has nothing for this type. */
