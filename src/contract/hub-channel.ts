@@ -15,8 +15,9 @@ import type { Bootstrap } from './bootstrap.ts';
  * returns is the answer. A `StateConsumer` gives what was sent, and a `StateProducer` sends. When a running app is
  * subscribed is up to the root. A channel is not tied to users or places.
  *
- * - `context.identity` is the sender, verified by the root and never taken from the message. That can be someone else
- *   than the user of the place where the app runs, so the app decides whether to act.
+ * - `context.identity` is the sender: the user who is signed in where the sending app runs, verified by the root and
+ *   never taken from the state. That can be someone else than the user of the place where this app runs, so the app
+ *   decides whether to act.
  * - The root keeps nothing. If nobody is subscribed, the sender is told so at once, and the message is not delivered later.
  */
 export interface HubChannel<Name extends string> extends Bootstrap {}

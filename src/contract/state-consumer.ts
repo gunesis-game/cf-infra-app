@@ -18,8 +18,9 @@ export interface StateConsumer {
    * Returns what the producer sent, unchanged: text as text, and bytes as bytes. Returns undefined if this is not a
    * message but an ordinary request to the app's own address. Empty state is not undefined, so compare with that.
    *
-   * Pass the same `context` that `handle` got, not a copy. `context.identity` and `context.senderApp` say who sent it,
-   * and what `handle` returns is the answer. Nobody has checked the state itself, so check it before using it.
+   * Pass the same `context` that `handle` got, not a copy. What `handle` returns is the answer. `context.identity` is
+   * who sent it, which the root has verified. `context.senderApp` says which app did, which is information and not proof.
+   * Nobody has checked the state itself, also not what it says about who it came from, so check it before using it.
    */
   consume(context: Context): Promise<string | Uint8Array | undefined>;
 }

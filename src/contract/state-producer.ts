@@ -15,8 +15,10 @@ export interface StateProducer<Channel extends string> {
    * one with an error status. Returns undefined if nobody is subscribed: nobody got the state, and it is not kept.
    *
    * The state is text or bytes of any form. The root does not look at it, check it or change it.
-   * Pass the same `context` that `handle` got, not a copy, because its user is the sender. That is also so if it is
-   * the context of a message: the app then sends on behalf of whoever sent that one.
+   * The sender is always the user who is signed in where this app runs. For an ordinary request, that is the user of
+   * its `context`. For the context of a message, it is not whoever sent that one: an app cannot send on as somebody
+   * else. It can say in the state who something came from, but to the one who gets it that is only a claim by this app.
+   * Pass the same `context` that `handle` got, not a copy.
    *
    * Throws an error if somebody is subscribed but no answer came, for example because the subscriber stopped or threw
    * an error. It may have handled the state or not.

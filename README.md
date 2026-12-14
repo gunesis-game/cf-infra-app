@@ -98,7 +98,8 @@ const answer = await this.#notes.produce(context, 'hello');
 - It returns the answer of the subscriber, a `Response`, which can be anything, also one with an error status.
 - **It returns `undefined` if nobody is subscribed.** Nobody got the state then, and it is not kept.
 - It throws an error if somebody is subscribed but no answer came, for example because the subscriber stopped. It may have handled the state or not.
-- Pass the same `context` that `handle` got, not a copy, because its user is the sender. With the context of a message, the app sends on behalf of whoever sent that one.
+- **The sender is always the user who is signed in where the app runs.** For an ordinary request, that is the user of its `context`. With the context of a message, it is not whoever sent that one, so an app cannot send on as somebody else. It can say in the state who something came from, but to the one who gets it that is only a claim by the app.
+- Pass the same `context` that `handle` got, not a copy.
 - An app can have any number of these interfaces. It does not have to be on a channel itself, and does not know whether this one is a group or a hub.
 
 **To get** what is sent to the app's own [channel](#channels), declare a consumer. An app has at most one, and only if it is on a channel:
@@ -133,7 +134,9 @@ export class App implements HubChannel<'notes'> {
 
 - `consume` returns what was sent, unchanged: text as text, and bytes as bytes. It returns `undefined` for an ordinary request to the app's own address. Empty text is a message too, so compare with `undefined`.
 - What `handle` returns is the answer.
-- **`context.identity` is the sender, and `context.senderApp` the name of the package of the app that sent it.** The root verifies both, and never takes them from the message. Nobody has checked the state itself, so check it before using it.
+- **`context.identity` is the sender**, the user who is signed in where the sending app runs. The root verifies it, so an app can rely on it to decide what is allowed.
+- **`context.senderApp` is information, not proof.** It is the name of the package of the app that sent the message, as filled in by the place where that app runs. It cannot be verified from elsewhere, so never decide what is allowed because of it.
+- The root takes neither from the state, and an app cannot set them. Nobody has checked the state itself, so check it before using it.
 - `context.request` says nothing about a message: it is a `POST` to the app's own address, without a body.
 - **It does not fetch anything.** An app gets what is sent while it is subscribed, and the root keeps nothing. An app that wants something back after a restart sends a message, and an app that kept it can answer.
 
@@ -264,7 +267,7 @@ If there is a `channel`, the root delivers messages to the instances that are su
 - lets a `'hub'` have one subscriber at a time, gives it every message, and returns its answer. It refuses a second one as long as the first is there
 - refuses a subscriber of one kind as long as there is one of the other kind with the same `name`. `check` cannot see this, because it only sees one package
 - lets an app that it refused answer its own pages
-- makes a `Context` for each message, with the sender in `identity` and the name of the sending app's package in `senderApp`. It verifies both, and never takes them from the message. `request` is a `POST` to the app's own address, without a body or anything else of the sender
+- makes a `Context` for each message, with the sender in `identity` and the name of the sending app's package in `senderApp`. It verifies that `identity` is the user who is signed in where the sending app runs. The root of that place fills in `senderApp`, which cannot be verified from elsewhere. It never takes either from the state. `request` is a `POST` to the app's own address, without a body or anything else of the sender
 - does not keep messages, and does not deliver them to an app without a `channel`
 
 In the `Context` of an ordinary request, `senderApp` is `undefined`.
@@ -272,7 +275,8 @@ In the `Context` of an ordinary request, `senderApp` is `undefined`.
 For each interface in `producers`, the root creates an object and passes it to the constructor. Its `produce`:
 
 - sends the state to `channel`, without looking at it, checking it or changing it. It does not tell the app whether that is a group or a hub
-- sends as the user in `context`. It throws an error for a `context` that the root did not make itself, so an app cannot send as another user
+- sends as the user who is signed in where the app runs. For an ordinary request, that is the user in `context`. For the `context` of a message, it is never the sender of that message, although `identity` stays that sender
+- throws an error for a `context` that the root did not make itself, so an app cannot send as another user
 - returns the answer, or `undefined` at once if nobody is subscribed
 - throws an error if there are subscribers but none of them answers, because they stopped, cannot be reached or threw an error
 
