@@ -137,6 +137,8 @@ The data of all apps is kept by one running app, the state keeper. Most projects
 
 **An app is the state keeper because it runs, not because it is installed.** Any number of apps may take a `StateStore`, and whoever runs one decides which. At most one is the state keeper at a time. While it runs, another one that is started does not take its place, whether that is the same app somewhere else or a different one. The other one gets no requests for data, but still answers its own pages. If none runs, there is no state keeper, and the data cannot be reached.
 
+If the state keeper stops, another one that is already running does not take over by itself, because it has other data in its own folders. There is no state keeper until someone starts one. When the root only restarts the state keeper or replaces it with a new version, it stays the state keeper.
+
 `StateStore` only brings the requests. How the data is kept, in JSON files, SQLite or anything else, is the decision of the author. Because an app cannot reach anything outside itself unless the root lets it, the author declares what it needs for that:
 
 ```ts
@@ -293,6 +295,7 @@ An app that takes a `StateStore` becomes the state keeper when it runs and its c
 
 - installs any number of packages with a `stateStore` in their `wiring`, and treats them alike. It does not report that as a problem, and does not choose: whoever runs one does
 - lets at most one instance be the state keeper, for all apps together. While it runs, the root does not give its place to another one, and sends the other one no requests for data
+- never lets an instance that is already running take over when the state keeper stops. There is no state keeper until someone starts one. Restarting the state keeper in the same place, or deploying a new version of it there, does not count as stopping: it keeps its place
 - makes sure that at most one instance uses the same folders at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
 - passes an object for that interface to the constructor of every instance. Its `describe` returns the description that the root remembered for a `context`, and `undefined` for any other, so nobody can imitate a request of another app
 - gives it in `needs` what `stateStore.needs` lists, under the same names. For a `Folder` that is the path of a folder that exists, the same one for that name after a restart and for the next version in the same place, and that no other app can reach. An instance that is not the state keeper gets folders of its own
