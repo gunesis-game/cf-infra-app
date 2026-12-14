@@ -87,7 +87,7 @@ One instance handles many requests, also at the same time, so do not keep anythi
 
 ### Messages
 
-Apps only exchange messages. A message goes to a channel, and carries whatever the sender put in it, the state. The contract says who gets it, and nothing about what is in it or what it is for. Two authors who exchange messages agree on the form themselves, for example in a package that both use.
+Apps only exchange messages. A message goes to a channel, and carries whatever the sender put in it, the state. The contract says who gets it, and nothing about what is in it or what it is for. Two authors who exchange messages agree on the form themselves, for example in a package that both use. The root can also pass on messages from another program, one that is not an app and that a user has signed in to. They arrive like any other.
 
 **To send**, declare an interface that names the channel, as in step 4. `produce` sends the state, text or bytes of any form:
 
@@ -127,15 +127,16 @@ export class App implements HubChannel<'notes'> {
   async handle(context: Context): Promise<Response> {
     const state = await this.#incoming.consume(context);
     if (state === undefined) return new Response('A page of this app itself');
-    return new Response(`Got it, ${context.identity.email} of ${context.senderApp}`);
+    return new Response(`Got it, ${context.identity.email}`);
   }
 }
 ```
 
-- `consume` returns what was sent, unchanged: text as text, and bytes as bytes. It returns `undefined` for an ordinary request to the app's own address. Empty text is a message too, so compare with `undefined`.
+- `consume` returns what was sent, unchanged: text as text, and bytes as bytes. It returns `undefined` only for an ordinary request to the app's own address. Empty text is a message too, so compare with `undefined`.
 - What `handle` returns is the answer.
-- **`context.identity` is the sender**, the user who is signed in where the sending app runs. The root verifies it, so an app can rely on it to decide what is allowed.
+- **`context.identity` is the sender**, the user who is signed in where the sending app runs. For a message that no app sent, it is the user who signed in to the program that sent it. The root verifies it in the same way for both, so an app can rely on it to decide what is allowed.
 - **`context.senderApp` is information, not proof.** It is the name of the package of the app that sent the message, as filled in by the place where that app runs. It cannot be verified from elsewhere, so never decide what is allowed because of it.
+- **`context.senderApp` is `undefined` for a message that no app sent**, and also for an ordinary request. So it does not tell whether something is a message: use `consume` for that.
 - The root takes neither from the state, and an app cannot set them. Nobody has checked the state itself, so check it before using it.
 - `context.request` says nothing about a message: it is a `POST` to the app's own address, without a body.
 - **It does not fetch anything.** An app gets what is sent while it is subscribed, and the root keeps nothing. An app that wants something back after a restart sends a message, and an app that kept it can answer.
@@ -267,10 +268,10 @@ If there is a `channel`, the root delivers messages to the instances that are su
 - lets a `'hub'` have one subscriber at a time, gives it every message, and returns its answer. It refuses a second one as long as the first is there
 - refuses a subscriber of one kind as long as there is one of the other kind with the same `name`. `check` cannot see this, because it only sees one package
 - lets an app that it refused answer its own pages
-- makes a `Context` for each message, with the sender in `identity` and the name of the sending app's package in `senderApp`. It verifies that `identity` is the user who is signed in where the sending app runs. The root of that place fills in `senderApp`, which cannot be verified from elsewhere. It never takes either from the state. `request` is a `POST` to the app's own address, without a body or anything else of the sender
+- makes a `Context` for each message, with the sender in `identity` and the name of the sending app's package in `senderApp`. It verifies that `identity` is the user who is signed in where the sending app runs. The root of that place fills in `senderApp`, which cannot be verified from elsewhere. For a message that no app sent, it verifies in the same way that `identity` is the user who signed in to the program that sent it, and `senderApp` is `undefined`. It never takes either from the state. `request` is a `POST` to the app's own address, without a body or anything else of the sender
 - does not keep messages, and does not deliver them to an app without a `channel`
 
-In the `Context` of an ordinary request, `senderApp` is `undefined`.
+In the `Context` of an ordinary request, `senderApp` is `undefined` too. Only `consume` tells an app which of the two it got.
 
 For each interface in `producers`, the root creates an object and passes it to the constructor. Its `produce`:
 

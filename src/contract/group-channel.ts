@@ -14,9 +14,9 @@ import type { Bootstrap } from './bootstrap.ts';
  * returns is the answer. A `StateConsumer` gives what was sent, and a `StateProducer` sends. When a running app is
  * subscribed is up to the root. A channel is not tied to users or places: everyone who is subscribed gets the message.
  *
- * - `context.identity` is the sender: the user who is signed in where the sending app runs, verified by the root and
- *   never taken from the state. That can be someone else than the user of the place where this app runs, so the app
- *   decides whether to act.
+ * - `context.identity` is the sender: the user who is signed in where the sending app runs, or who signed in to the
+ *   program that sent the message if no app did. The root verifies it, and never takes it from the state. That can be
+ *   someone else than the user of the place where this app runs, so the app decides whether to act.
  * - Every subscriber handles the message, so work that changes something can happen more than once. Dropping an answer
  *   does not undo that work.
  * - Every subscriber sees the whole message and who sent it.
