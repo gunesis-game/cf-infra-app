@@ -1,0 +1,56 @@
+import type { Identity } from '../contract/identity.ts';
+import type { Logger } from '../contract/logger.ts';
+import { ConsoleLogger } from './console-logger.ts';
+import type { KnownContexts } from './known-contexts.ts';
+import type { LoadedProject } from './loaded-project.ts';
+import { LocalApp } from './local-app.ts';
+import type { LocalChannels } from './local-channels.ts';
+import { LocalConsumer } from './local-consumer.ts';
+import type { LocalFolders } from './local-folders.ts';
+import { LocalMount } from './local-mount.ts';
+import { LocalProducer } from './local-producer.ts';
+import { MemoryQueue } from './memory-queue.ts';
+
+/** Creates the objects that the local root gives an app: what its constructor takes, and a logger for each request. */
+export class LocalParts {
+  readonly #identity: Identity;
+  readonly #channels: LocalChannels;
+  readonly #contexts: KnownContexts;
+  readonly #folders: LocalFolders;
+  readonly #console: Console;
+  readonly #freshInstances: boolean;
+  /** Per level and request, as on the real root. */
+  readonly #messageLimit = 50;
+  readonly #lengthLimit = 2000;
+
+  constructor(identity: Identity, channels: LocalChannels, contexts: KnownContexts, folders: LocalFolders, console: Console, freshInstances: boolean) {
+    this.#identity = identity;
+    this.#channels = channels;
+    this.#contexts = contexts;
+    this.#folders = folders;
+    this.#console = console;
+    this.#freshInstances = freshInstances;
+  }
+
+  /** The app at its address, such as "http://localhost:8787/notes/". */
+  app(project: LoadedProject, address: string): LocalApp {
+    const values = project.wiring.app.takes.map((name) => this.#value(project, address, name));
+    // Only one instance may use the same folder.
+    const fresh = this.#freshInstances && project.wiring.folders.length === 0;
+    return new LocalApp(project, address, () => new project.App(...values), fresh, this.#identity, this.#contexts, this);
+  }
+
+  logger(name: string): Logger {
+    const queues = [new MemoryQueue('info', this.#messageLimit), new MemoryQueue('warn', this.#messageLimit), new MemoryQueue('error', this.#messageLimit)] as const;
+    return new ConsoleLogger(name, ...queues, this.#console, this.#lengthLimit);
+  }
+
+  /** The contract makes sure that no two of these have the same name. */
+  #value({ name: packageName, wiring }: LoadedProject, address: string, name: string): unknown {
+    if (name === 'Mount') return new LocalMount(address);
+    if (name === wiring.consumer?.name) return new LocalConsumer(this.#contexts);
+    const producer = wiring.producers.find((one) => one.name === name);
+    if (producer) return new LocalProducer(producer.channel, packageName, this.#identity, this.#channels, this.#contexts);
+    return Object.freeze({ path: this.#folders.path(packageName, name) });
+  }
+}

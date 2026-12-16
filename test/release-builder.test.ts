@@ -80,3 +80,16 @@ test('refuses to build while projects would be blocked by the age of the pnpm ve
   await assert.rejects(build(packageDir, output, async () => Response.json({ time: {} })), /does not know when/);
   await assert.rejects(build(packageDir, output, async () => new Response('', { status: 503 })), /returned 503/);
 });
+
+test('the built package runs a project locally', async (t) => {
+  const fixtures = new Fixtures(t);
+  const output = fixtures.temporaryDir();
+  await build(packageDir, output, old);
+  const dir = fixtures.project();
+  await fixtures.configure(dir, output);
+  const { serve } = await import(pathToFileURL(join(output, 'pnpmfile.mjs')).href);
+  const identity = { user: 'u', email: 'u@example.test' };
+  const root = await serve({ projects: [dir], port: 0, identity, dataDir: fixtures.temporaryDir(), clear: false, freshInstances: false });
+  t.after(() => root.close());
+  assert.equal(await (await fetch(`${root.origin}/demo/`)).text(), 'export const x = {');
+});

@@ -3,6 +3,8 @@
  * Release process emits pnpmfile.mjs. Only Node built-ins may be used in this package:
  * pnpm config dependencies cannot have dependencies of their own.
  */
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AppliedRecord } from './src/applied-record.ts';
 import { ChannelNameReader } from './src/channel-name-reader.ts';
@@ -14,6 +16,16 @@ import { HeritageReader } from './src/heritage-reader.ts';
 import { ImplementationFinder } from './src/implementation-finder.ts';
 import { ImportReader } from './src/import-reader.ts';
 import { InterfaceReader } from './src/interface-reader.ts';
+import { HttpBridge } from './src/local/http-bridge.ts';
+import { KnownContexts } from './src/local/known-contexts.ts';
+import { LocalArguments } from './src/local/local-arguments.ts';
+import { LocalChannels } from './src/local/local-channels.ts';
+import { LocalCommand } from './src/local/local-command.ts';
+import { LocalFolders } from './src/local/local-folders.ts';
+import { LocalParts } from './src/local/local-parts.ts';
+import { LocalRoot } from './src/local/local-root.ts';
+import type { LocalRootSettings } from './src/local/local-root-settings.ts';
+import { ProjectLoader } from './src/local/project-loader.ts';
 import { MountChecker } from './src/mount-checker.ts';
 import { NpmrcSettings } from './src/npmrc-settings.ts';
 import { OverrideChecker } from './src/override-checker.ts';
@@ -91,6 +103,34 @@ export const check = (dir: string): string[] => checker.check(dir);
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 
+/**
+ * For developers: runs configured projects from their working trees on localhost, under the rules of the real root,
+ * so that an app can be tried before it is published. It refuses a project that check() has problems with.
+ */
+export const serve = async (settings: LocalRootSettings): Promise<LocalRoot> => {
+  const channels = new LocalChannels();
+  const folders = new LocalFolders(settings.dataDir);
+  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, console, settings.freshInstances);
+  const loader = new ProjectLoader(checker, finder, contractFiles, manifest);
+  const root = new LocalRoot(settings, loader, parts, channels, folders, new HttpBridge(), createServer(), console);
+  await root.start();
+  return root;
+};
+
 export const hooks = {
   updateConfig: (config: Record<string, unknown>) => configurer.updateConfig(config),
 };
+
+/** Run as a command: node pnpmfile.mjs [project folders] [--port 8787] [--user u] [--email e] [--data dir] [--clear] [--fresh] */
+await new LocalCommand(
+  new LocalArguments({
+    projects: [process.cwd()],
+    port: 8787,
+    identity: { user: 'local-user', email: 'local-user@localhost' },
+    dataDir: join(homedir(), '.cf-infra-local'),
+    clear: false,
+    freshInstances: false,
+  }),
+  serve,
+  console,
+).run(import.meta.main, process.argv.slice(2));

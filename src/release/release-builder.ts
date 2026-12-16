@@ -40,7 +40,7 @@ export class ReleaseBuilder {
     const npmrc = this.#npmrc.text();
     this.#files.removeDir(this.#outputDir);
 
-    const sources = this.#typeScriptFiles('src').map((name) => `src/${name}`);
+    const sources = ['src', 'src/local'].flatMap((dir) => this.#typeScriptFiles(dir).map((name) => `${dir}/${name}`));
     for (const name of ['pnpmfile.ts', ...sources]) {
       this.#write(name.replace(/\.ts$/, '.mjs'), this.#toJavaScript(this.#files.read(join(this.#packageDir, name))));
     }

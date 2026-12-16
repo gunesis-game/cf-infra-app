@@ -192,6 +192,51 @@ The root decides which module formats it accepts, in the project and in its depe
 
 Commit everything the plugin writes, including `config/cf-infra.json`. A later version uses that file to clean up what it no longer needs.
 
+## Run it locally
+
+To try an app before it is published, run it with the local root of this package, from the project's folder:
+
+```sh
+node node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs
+```
+
+It reads the working tree, not a published package, and runs it under the rules in [For the root](#for-the-root). It refuses the project if `check` has problems with it. Without Cloudflare, nothing proves that the real root accepts the app's module formats.
+
+- It serves the app at `http://localhost:8787`, below the path in `pathUrl`. `mount.pathUrl` and `request.url` have that host.
+- Every request and message has the same test user, without sign-in. It is also the user of every message that an app sends.
+- A folder is a real one, in `~/.cf-infra-local/<package>/<interface>`. It is kept between runs.
+- To run several projects together, on their channels, give their folders. The first one that subscribes to a hub gets it, and a project that is refused by its channel still answers its own pages.
+- A program that is not an app sends a message with `POST /.cf-infra/channels/<channel>`, and gets the answer. Text arrives as text for a `Content-Type` of `text/*`, JSON or with a `charset`, and as bytes otherwise. The header `cf-infra-delivery` is `answered`, `nobody` (404) when nobody is subscribed, or `no-answer` (502) when no subscriber answered. Requests to that path never reach an app.
+- The logger writes to the console, after the name of the package.
+- It does not reload the app after a change. `node --watch` restarts it when a file of the app changes.
+
+| Option | |
+|---|---|
+| `<folder> ...` | The projects to run. The current folder by default |
+| `--port <n>` | `8787` by default. `0` chooses a free one |
+| `--user <id>`, `--email <address>` | The test user, `local-user` and `local-user@localhost` by default |
+| `--data <folder>` | Where the folders are |
+| `--clear` | Empties the folders of these projects first |
+| `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders still has one |
+
+A test can start it too, with `serve` from the same file. It returns the root, with `origin`, `send(channel, state)` to send as a program that is not an app, and `close()`:
+
+```ts
+// test/app.test.ts
+import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
+
+const root = await serve({
+  projects: ['.'],
+  port: 0,
+  identity: { user: 'u1', email: 'u1@example.test' },
+  dataDir: '/tmp/data',
+  clear: true,
+  freshInstances: true,
+});
+const answer = await root.send('notes', 'hello'); // undefined if nobody is subscribed
+await root.close();
+```
+
 ## What it manages
 
 This package is the authority for everything below, and applies it on every pnpm command. The rest of the project's files and settings are left alone.
