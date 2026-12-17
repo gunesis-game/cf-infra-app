@@ -210,7 +210,9 @@ await this.#journal.remove(context, 'meeting-notes.md'); // nothing happens if i
 - **A name** has at most 32 characters: lowercase letters and digits, in words joined by single hyphens, and at most one extension, such as `meeting-notes.md`, `settings.json` or `2026-12-17`. There are no folders inside.
 - A wrong name, text that is too long or not text, and a context that the root did not make, are refused with an error.
 - **A write is whole or not there at all.** When two places write the same name, the last complete write wins. Any number of instances may use the same files at the same time.
-- **When the files are not available, every member throws an error with a `reason`**, which `config/user-files-error.ts` describes. `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended, so the app can tell them to allow it where they signed in. `'unavailable'`: anything else, so the app can try again later. The app learns nothing more, and the rest of it goes on working.
+- **Every place sees a write at once.** Once `write` or `remove` has resolved, a `read` or `list` in any place returns that text, or the lack of that file, or the result of a later write or remove.
+- **The space can run out.** The contract sets no limit on the number of files or their total size, but a root may have one for each user.
+- **When the files are not available, every member throws an error with a `reason`**, which `config/user-files-error.ts` describes. `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended, so the app can tell them to allow it where they signed in. `'full'`: a write that would add files or text is over the root's limit, and trying again does not help until something is removed, so the app can ask the user to remove files, or remove some itself. `'unavailable'`: anything else, so the app can try again later. The app learns nothing more, and the rest of it goes on working.
 
 There are no binary files, no sharing between users or apps, no folders inside, no metadata, versions or notifications of changes. How and where the root keeps the files is its own business.
 
@@ -235,7 +237,7 @@ It reads the working tree, not a published package, and runs it under the rules 
 - It serves the app at `http://localhost:8787`, below the path in `pathUrl`. `mount.pathUrl` and `request.url` have that host.
 - Every request and message has the same test user, without sign-in. It is also the user of every message that an app sends.
 - A folder is a real one, in `~/.cf-infra-local/<package>/<interface>`. It is kept between runs.
-- Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, so the only error with a `reason` is `'unavailable'`, when the files cannot be read or written. Its cause goes to the console.
+- Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, and have no limit of their own, so an error with a `reason` is `'full'` when the disk is full, or `'unavailable'` when the files cannot be read or written for another reason. Its cause goes to the console.
 - To run several projects together, on their channels, give their folders. The first one that subscribes to a hub gets it, and a project that is refused by its channel still answers its own pages.
 - A program that is not an app sends a message with `POST /.cf-infra/channels/<channel>`, and gets the answer. Text arrives as text for a `Content-Type` of `text/*`, JSON or with a `charset`, and as bytes otherwise. The header `cf-infra-delivery` is `answered`, `nobody` (404) when nobody is subscribed, or `no-answer` (502) when no subscriber answered. Requests to that path never reach an app.
 - The logger writes to the console, after the name of the package.
@@ -378,7 +380,8 @@ For each interface in `userFiles`, the root creates an object that implements `U
 - keeps and returns text exactly as it was written, and refuses with an error, without a `reason`, text that is not a string, is not well-formed Unicode or has more than 10 000 000 bytes as UTF-8, and a name that is not one of the contract's: at most 32 characters, matching `^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+)?$`
 - only gives back the app's own names, never an identifier of its own
 - makes each write whole or not there at all, and lets the last complete write of a name win, also between places
-- throws an error with `reason: 'not-allowed'` while the user has not allowed it to keep their files, or that permission has ended, and with `reason: 'unavailable'` for anything else that keeps it from reading or writing them. It tells the app nothing more, and still creates the app and answers its other members
+- makes a write or remove visible in every place before it resolves, so that a later `read` or `list` anywhere returns its result or a newer one
+- throws an error with `reason: 'not-allowed'` while the user has not allowed it to keep their files, or that permission has ended, with `reason: 'full'` for a write that would add files or text over a limit that it has for the user, and with `reason: 'unavailable'` for anything else that keeps it from reading or writing them. It tells the app nothing more, and still creates the app and answers its other members
 - decides how and where it keeps the files
 
 The root also decides how apps are deployed, together or separately, within these limits:

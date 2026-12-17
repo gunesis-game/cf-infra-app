@@ -19,6 +19,8 @@ export class LocalUserFiles implements UserFiles {
   readonly #maxLength = 32;
   readonly #maxBytes = 10_000_000;
   readonly #pattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+)?$/;
+  /** The disk or the quota of the developer is full, the only limit that the local root has. */
+  readonly #fullCodes = ['ENOSPC', 'EDQUOT'];
 
   /** The folder does not have to exist yet. */
   constructor(dir: string, contexts: KnownContexts, console: Console) {
@@ -51,6 +53,7 @@ export class LocalUserFiles implements UserFiles {
       await rename(temporary, this.#path(name));
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
+      if (this.#fullCodes.includes((error as NodeJS.ErrnoException).code ?? '')) throw this.#full(error);
       throw this.#unavailable(error);
     }
   }
@@ -90,6 +93,11 @@ export class LocalUserFiles implements UserFiles {
 
   #path(name: string): string {
     return join(this.#dir, `${this.#prefix}${name}`);
+  }
+
+  #full(error: unknown): LocalUserFilesError {
+    this.#console.error('[cf-infra-app] there is no space for the files of the user:', error);
+    return new LocalUserFilesError('full', 'there is no space for more files of the user; remove some first');
   }
 
   /** The app learns nothing more than that it can try again; the developer sees the cause. */

@@ -10,7 +10,10 @@ export interface UserFilesError extends Error {
   /**
    * - `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended. The app
    *   can tell the user to allow it where they signed in.
+   * - `'full'`: the root keeps no more for this user, so a write that adds files or text is refused. Trying again does
+   *   not help until something is removed, so the app can ask the user to remove files, or remove some itself. Reading,
+   *   listing and removing go on working.
    * - `'unavailable'`: for any other reason. The app can try again later.
    */
-  readonly reason: 'not-allowed' | 'unavailable';
+  readonly reason: 'not-allowed' | 'full' | 'unavailable';
 }

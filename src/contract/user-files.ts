@@ -24,6 +24,10 @@ import type { Context } from './context.ts';
  *   its own names.
  * - **Whole writes.** A write takes effect completely or not at all. When two places write the same name, the last
  *   complete write wins.
+ * - **Seen everywhere at once.** Once `write` or `remove` has resolved, a `read` or `list` in any place returns that
+ *   text, or the lack of that file, or the result of a later write or remove.
+ * - **Space.** The contract sets no limit on the number of files or on their total size, but a root may have one for
+ *   each user. When it is reached, a write that would add files or text throws a `UserFilesError` with reason `'full'`.
  *
  * Every member takes the same `context` that `handle` got, not a copy, and throws an error for one that the root did not
  * make. When the files are not available, every member throws a `UserFilesError`, whose `reason` tells the app what it
@@ -32,10 +36,10 @@ import type { Context } from './context.ts';
 export interface UserFiles {
   /** Returns the text of the file, or undefined if there is no file with this name. */
   read(context: Context, name: string): Promise<string | undefined>;
-  /** Creates the file, or replaces all of its text. */
+  /** Creates the file, or replaces all of its text. Once it resolves, every place sees this text. */
   write(context: Context, name: string, text: string): Promise<void>;
   /** Returns the names of all files, in no particular order. */
   list(context: Context): Promise<readonly string[]>;
-  /** Removes the file. Removing a name that has no file does nothing. */
+  /** Removes the file. Removing a name that has no file does nothing. Once it resolves, no place sees the file. */
   remove(context: Context, name: string): Promise<void>;
 }
