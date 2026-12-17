@@ -25,7 +25,7 @@ for (const [source, channel] of [
     await fixtures.configure(dir);
     assert.deepEqual(check(dir), []);
     assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
-    assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, ...(channel && { channel }), producers: [], folders: [] });
+    assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, ...(channel && { channel }), producers: [], folders: [], userFiles: [] });
   });
 }
 

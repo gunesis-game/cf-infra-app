@@ -9,6 +9,7 @@ import { LocalConsumer } from './local-consumer.ts';
 import type { LocalFolders } from './local-folders.ts';
 import { LocalMount } from './local-mount.ts';
 import { LocalProducer } from './local-producer.ts';
+import { LocalUserFiles } from './local-user-files.ts';
 import { MemoryQueue } from './memory-queue.ts';
 
 /** Creates the objects that the local root gives an app: what its constructor takes, and a logger for each request. */
@@ -51,6 +52,8 @@ export class LocalParts {
     if (name === wiring.consumer?.name) return new LocalConsumer(this.#contexts);
     const producer = wiring.producers.find((one) => one.name === name);
     if (producer) return new LocalProducer(producer.channel, packageName, this.#identity, this.#channels, this.#contexts);
+    // The user where the app runs, as for a producer, and never the sender of a message.
+    if (wiring.userFiles.some((one) => one.name === name)) return new LocalUserFiles(this.#folders.userFiles(packageName, name, this.#identity.user), this.#contexts, this.#console);
     return Object.freeze({ path: this.#folders.path(packageName, name) });
   }
 }

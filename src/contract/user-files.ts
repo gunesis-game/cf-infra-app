@@ -1,0 +1,41 @@
+import type { Context } from './context.ts';
+
+/**
+ * Text files that belong to the user, not to the place where the app runs: a note written in one place is there when
+ * the same user opens the same app in another one. The root implements this, never the app: an author only declares
+ * it, in an exported interface without members of its own, in a file of `src/` other than the app's class:
+ *
+ *   export interface Notes extends UserFiles {}
+ *
+ * An app may have any number of these, and the constructor of its class takes each exactly once. Each is one flat
+ * folder of files. Any app can ask for one, whether or not it is on a channel.
+ *
+ * - **Whose files.** They belong to the user who is signed in where the app runs, the same user that a `StateProducer`
+ *   sends as. For the context of a message, that is not whoever sent the message. The same app gets the same files in
+ *   every place where that user runs it.
+ * - **Only this app.** No other app can reach them, and the name of the interface identifies them, so a renamed one
+ *   starts with no files.
+ * - **Text only.** A file is text of any kind, kept and returned exactly as it was written. It must be well-formed
+ *   Unicode, so without lone surrogates, and at most 10 000 000 bytes as UTF-8. A write that breaks this is refused
+ *   with an error.
+ * - **Names.** At most 32 characters: lowercase letters and digits, in words joined by single hyphens, with at most one
+ *   extension of a dot and lowercase letters or digits, such as `meeting-notes.md`, `settings.json` or `2026-12-17`.
+ *   There are no folders inside. A member that gets another name refuses it with an error. The app only ever gets back
+ *   its own names.
+ * - **Whole writes.** A write takes effect completely or not at all. When two places write the same name, the last
+ *   complete write wins.
+ *
+ * Every member takes the same `context` that `handle` got, not a copy, and throws an error for one that the root did not
+ * make. When the files are not available, every member throws a `UserFilesError`, whose `reason` tells the app what it
+ * can do. The app learns nothing more from the root, and its other members go on working.
+ */
+export interface UserFiles {
+  /** Returns the text of the file, or undefined if there is no file with this name. */
+  read(context: Context, name: string): Promise<string | undefined>;
+  /** Creates the file, or replaces all of its text. */
+  write(context: Context, name: string, text: string): Promise<void>;
+  /** Returns the names of all files, in no particular order. */
+  list(context: Context): Promise<readonly string[]>;
+  /** Removes the file. Removing a name that has no file does nothing. */
+  remove(context: Context, name: string): Promise<void>;
+}

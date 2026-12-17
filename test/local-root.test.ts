@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -76,7 +77,31 @@ const interfaces = {
   'chat.ts': `${contract}export interface Chat extends StateProducer<'chat'> {}\n`,
   'incoming.ts': `${contract}export interface Incoming extends StateConsumer {}\n`,
   'data.ts': `${contract}export interface Data extends Folder {}\n`,
+  'journal.ts': "import type { UserFiles } from '../config/user-files.ts';\nexport interface Journal extends UserFiles {}\n",
 };
+
+/** Does with the files of the user what the query says, and answers with the result or the error. */
+const writer = `${contract}import type { Journal } from './journal.ts';
+export class Writer implements Bootstrap {
+  #journal;
+  constructor(journal: Journal) { this.#journal = journal; }
+  async handle(context) {
+    const url = new URL(context.request.url);
+    const name = url.searchParams.get('name');
+    const action = url.pathname.split('/').pop();
+    try {
+      if (action === 'write') await this.#journal.write(context, name, url.searchParams.has('size') ? 'x'.repeat(Number(url.searchParams.get('size'))) : url.searchParams.get('text'));
+      if (action === 'lone') await this.#journal.write(context, name, '\\uD800');
+      if (action === 'remove') await this.#journal.remove(context, name);
+      if (action === 'copy') await this.#journal.read({ ...context }, name);
+      if (action === 'read') return Response.json({ text: (await this.#journal.read(context, name)) ?? null });
+      return Response.json({ names: await this.#journal.list(context) });
+    } catch (error) {
+      return Response.json({ error: error.constructor.name, reason: error.reason ?? null, message: error.message }, { status: 400 });
+    }
+  }
+}
+`;
 
 const identity = { user: 'u1', email: 'u1@example.test' };
 
@@ -138,6 +163,68 @@ test('keeps the folders between restarts, until they are cleared', async (t) => 
   assert.ok(existsSync(join(projects.dataDir, '@scope', 'keeper', 'Data', 'note.txt')));
   assert.equal(await text(await projects.serve([dir]), '/'), 'kept');
   assert.equal(await text(await projects.serve([dir], { clear: true }), '/'), 'nothing');
+});
+
+test('keeps text files of the user, under the rules of the contract', async (t) => {
+  const projects = new Projects(t);
+  const root = await projects.serve([await projects.project('@scope/writer', '/', writer)]);
+  const json = async (path: string): Promise<any> => JSON.parse(await text(root, path));
+  assert.deepEqual(await json('/list'), { names: [] });
+  assert.deepEqual(await json('/read?name=con'), { text: null });
+  const note = '# Notes\r\né\u{1F600}\n';
+  await json(`/write?name=meeting-notes.md&text=${encodeURIComponent(note)}`);
+  await json('/write?name=con&text=reserved');
+  await json('/write?name=2026-12-17&text=');
+  assert.deepEqual(await json('/read?name=meeting-notes.md'), { text: note });
+  assert.deepEqual(await json('/read?name=2026-12-17'), { text: '' });
+  // The last write wins.
+  await json('/write?name=con&text=again');
+  assert.deepEqual(await json('/read?name=con'), { text: 'again' });
+  assert.deepEqual(new Set((await json('/list')).names), new Set(['meeting-notes.md', 'con', '2026-12-17']));
+  await json('/remove?name=con');
+  await json('/remove?name=con');
+  assert.deepEqual(new Set((await json('/list')).names), new Set(['meeting-notes.md', '2026-12-17']));
+  for (const name of ['Notes', 'a--b', '-a', 'a.', 'a.b.c', 'a/b', '..', 'a_b', 'a.MD', 'x'.repeat(33), '']) {
+    assert.match((await json(`/read?name=${encodeURIComponent(name)}`)).message, /is not the name of a file/, name);
+  }
+  assert.equal((await json(`/write?name=${'x'.repeat(29)}.md&text=ok`)).names.length, 3);
+  assert.deepEqual((await json('/write?name=big&size=10000001')).error, 'RangeError');
+  assert.equal((await json('/write?name=big&size=10000000')).names.length, 4);
+  assert.match((await json('/lone?name=lone')).message, /not well-formed/);
+  assert.match((await json('/copy?name=con')).message, /pass the same context/);
+});
+
+test('the files of the user are the same for every place of that user, and other users have their own', async (t) => {
+  const projects = new Projects(t);
+  const dir = await projects.project('writer', '/', writer);
+  const first = await projects.serve([dir]);
+  await text(first, '/write?name=a.txt&text=mine');
+  await first.close();
+  const json = async (root: { origin: string }, path: string): Promise<any> => JSON.parse(await text(root, path));
+  // Another user, as the identity of a message never is.
+  const other = await projects.serve([dir], { identity: { user: 'U1', email: 'u1@example.test' } });
+  assert.deepEqual(await json(other, '/list'), { names: [] });
+  await other.close();
+  assert.deepEqual(await json(await projects.serve([dir]), '/read?name=a.txt'), { text: 'mine' });
+  assert.deepEqual(await json(await projects.serve([dir], { clear: true }), '/list'), { names: [] });
+});
+
+test('tells the app that the files of the user are not available, and nothing more', async (t) => {
+  const projects = new Projects(t);
+  const dir = await projects.project('writer', '/', writer);
+  // The cause goes to the console, for the developer.
+  const logged = t.mock.method(console, 'error', () => undefined);
+  // A file where the folder of the interface would be.
+  const user = join(projects.dataDir, '.user-files', createHash('sha256').update(identity.user).digest('hex'), 'writer');
+  mkdirSync(user, { recursive: true });
+  writeFileSync(join(user, 'Journal'), '');
+  const broken = await projects.serve([dir]);
+  const answer = JSON.parse(await text(broken, '/write?name=a&text=x'));
+  assert.deepEqual(answer, { error: 'LocalUserFilesError', reason: 'unavailable', message: 'the files of the user are not available now; try again later' });
+  assert.equal(JSON.parse(await text(broken, '/list')).reason, 'unavailable');
+  assert.equal(logged.mock.callCount(), 2);
+  // A wrong name is not that error.
+  assert.deepEqual(JSON.parse(await text(broken, '/read?name=A')).reason, null);
 });
 
 test('delivers messages on a hub, as the user where the sending app runs, and refuses a second subscriber', async (t) => {

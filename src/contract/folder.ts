@@ -12,7 +12,8 @@
  * them. At most one instance of the app uses the same folder at a time, so it is the only writer. The root can stop it
  * at any moment, also in the middle of a write, so write in a way that survives that: with a database made for it, or
  * to a new file that is then renamed over the old one.
- * A folder belongs to the place where the app runs, so in another place the app has another one.
+ * A folder belongs to the place where the app runs, so in another place the app has another one. Text that belongs to
+ * the user wherever the app runs goes in `UserFiles` instead.
  */
 export interface Folder {
   /** A full path. The folder exists, and is the same one after a restart and for the next version. */

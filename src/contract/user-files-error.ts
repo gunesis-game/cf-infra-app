@@ -1,0 +1,16 @@
+/**
+ * What a member of `UserFiles` throws when the files are not available. The root creates it, never the app, so check
+ * `reason`, not the class:
+ *
+ *   if ((error as UserFilesError).reason === 'not-allowed') ...
+ *
+ * An error that a member throws for a wrong name, text or context has no `reason`.
+ */
+export interface UserFilesError extends Error {
+  /**
+   * - `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended. The app
+   *   can tell the user to allow it where they signed in.
+   * - `'unavailable'`: for any other reason. The app can try again later.
+   */
+  readonly reason: 'not-allowed' | 'unavailable';
+}

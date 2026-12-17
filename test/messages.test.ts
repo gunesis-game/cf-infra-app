@@ -42,6 +42,7 @@ test('tells the root what an app sends, gets and keeps', async (t) => {
     producers: [{ name: 'Notes', file: 'src/notes.ts', channel: 'notes' }],
     consumer: { name: 'Incoming', file: 'src/incoming.ts' },
     folders: [{ name: 'Data', file: 'src/data.ts' }],
+    userFiles: [],
   });
 });
 
@@ -63,6 +64,38 @@ test('an app can have any number of producers and folders, also for the same cha
   assert.deepEqual(wiring(dir).producers.map(({ name, channel }) => [name, channel]), [['Notes', 'notes'], ['Again', 'notes'], ['Own', 'chat']]);
   assert.deepEqual(wiring(dir).folders.map(({ name }) => name), ['Data', 'Backup']);
 });
+
+const files = `import type { UserFiles } from '../config/user-files.ts';
+export interface Journal extends UserFiles {}
+export interface Settings extends UserFiles {}
+`;
+
+test('tells the root which files of the user an app keeps, on a channel or not', async (t) => {
+  const entry = app('journal: Journal, notes: Notes, settings: Settings', 'Bootstrap').replace('{ Data }', '{ Journal, Settings }').replace("'./data.ts'", "'./files.ts'");
+  const dir = project(t, { 'notes.ts': notes, 'files.ts': files }, entry);
+  await new Fixtures(t).configure(dir);
+  assert.deepEqual(check(dir), []);
+  const found = wiring(dir);
+  assert.deepEqual([found.app.takes, found.userFiles, found.folders], [
+    ['Journal', 'Notes', 'Settings'],
+    [{ name: 'Journal', file: 'src/files.ts' }, { name: 'Settings', file: 'src/files.ts' }],
+    [],
+  ]);
+});
+
+for (const [source, parameters, expected] of [
+  [files, 'journal: Journal', /App must take Settings in its constructor, because Settings extends UserFiles/],
+  [files.replace('Journal extends UserFiles {}', 'Journal extends UserFiles { x: 1 }'), 'journal: Journal, settings: Settings', /Journal cannot have members of its own/],
+  [files.replace('Settings extends', 'Notes extends'), 'journal: Journal', /Notes extends StateProducer, but the one in \.\/src\/files\.ts extends UserFiles; give each its own name/],
+  [`${files}class Own implements Journal {}`, 'journal: Journal, settings: Settings', /Own cannot implement Journal, because the root does; the app can take an interface that extends UserFiles/],
+  [`${files}import type { UserFiles as U } from '../config/user-files.ts';\nclass Own implements U {}`, 'journal: Journal, settings: Settings', /Own cannot implement UserFiles, because the root does/],
+] as [string, string, RegExp][]) {
+  test(`rejects files of the user: ${expected.source.slice(0, 40)}`, async (t) => {
+    const entry = app(`notes: Notes, ${parameters}`, 'Bootstrap').replace('{ Data }', '{ Journal, Settings }').replace("'./data.ts'", "'./files.ts'");
+    const dir = project(t, { 'notes.ts': notes, 'files.ts': source }, entry);
+    await assert.rejects(new Fixtures(t).configure(dir), expected);
+  });
+}
 
 test('the interfaces of the contract can be imported under another name', async (t) => {
   const renamed = Object.fromEntries(Object.entries(all).map(([name, text]) => [name, text
@@ -110,7 +143,7 @@ test('rejects a consumer in an app that is on no channel', async (t) => {
 for (const [parameters, expected] of [
   ['notes: Notes, incoming: Incoming', /App must take Data in its constructor, because Data extends Folder/],
   ['notes: Notes, incoming: Incoming, a: Data, b: Data', /App takes Data more than once/],
-  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer or Folder/],
+  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder or UserFiles/],
   ["notes: StateProducer<'notes'>, incoming: Incoming, data: Data", /App cannot take "notes: StateProducer<'notes'>"/],
 ] as [string, RegExp][]) {
   test(`rejects the constructor parameters (${parameters})`, async (t) => {
@@ -123,5 +156,5 @@ test('other interfaces with these names, or a stand-in in a test, are the projec
   const own = "import type { Folder, StateConsumer } from './own.ts';\ninterface Mine extends Folder { x: 1 }\nclass Own implements StateConsumer, Mine {}\n";
   const dir = project(t, { 'mine.ts': own, 'fake.test.ts': `${imports}class Fake implements StateConsumer {}\n` }, fixtures.plugin);
   await fixtures.configure(dir);
-  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [] });
+  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [] });
 });

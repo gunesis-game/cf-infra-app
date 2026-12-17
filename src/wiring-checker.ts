@@ -11,6 +11,7 @@ export class WiringChecker {
   readonly #producerInterface: string;
   readonly #consumerInterface: string;
   readonly #folderInterface: string;
+  readonly #userFilesInterface: string;
   readonly #mountInterface: string;
   readonly #channelInterfaces: string[];
 
@@ -20,6 +21,7 @@ export class WiringChecker {
     producerInterface: string,
     consumerInterface: string,
     folderInterface: string,
+    userFilesInterface: string,
     mountInterface: string,
     channelInterfaces: string[],
   ) {
@@ -27,6 +29,7 @@ export class WiringChecker {
     this.#producerInterface = producerInterface;
     this.#consumerInterface = consumerInterface;
     this.#folderInterface = folderInterface;
+    this.#userFilesInterface = userFilesInterface;
     this.#mountInterface = mountInterface;
     this.#channelInterfaces = channelInterfaces;
   }
@@ -52,6 +55,7 @@ export class WiringChecker {
       producers: this.#extending(own, this.#producerInterface).map(({ name, file, channel }) => ({ name, file, channel })),
       ...(consumer && { consumer: { name: consumer.name, file: consumer.file } }),
       folders: this.#extending(own, this.#folderInterface).map(({ name, file }) => ({ name, file })),
+      userFiles: this.#extending(own, this.#userFilesInterface).map(({ name, file }) => ({ name, file })),
     };
   }
 
@@ -67,7 +71,7 @@ export class WiringChecker {
 
   /** Reports classes that implement what only the root may implement. */
   #checkClasses(classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>): string[] {
-    const parents = [this.#producerInterface, this.#consumerInterface, this.#folderInterface].map((name) => ({ name, file: contract.get(name), parent: name }));
+    const parents = this.#parents().map((name) => ({ name, file: contract.get(name), parent: name }));
     return classes.flatMap(({ name, file, implemented }) => implemented.flatMap((type) => {
       const reserved = [...parents, ...own].find((other) => other.file === type.file && other.name === type.name);
       if (reserved === undefined) return [];
@@ -75,7 +79,12 @@ export class WiringChecker {
     }));
   }
 
-  /** The name says what the constructor takes, and identifies a folder. */
+  /** The interfaces that an app's own ones extend, and that only the root implements. */
+  #parents(): string[] {
+    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface];
+  }
+
+  /** The name says what the constructor takes, and identifies a folder or files of the user. */
   #checkName({ name, parent }: RootInterface, earlier: RootInterface[], contract: Map<string, string>): string[] {
     const problems: string[] = [];
     if (contract.has(name)) problems.push(`${name} extends ${parent}, so it cannot have the name of an interface in ${this.#contractDir}/`);
@@ -101,7 +110,8 @@ export class WiringChecker {
   }
 
   #refusal({ name }: FoundClass, { text }: ConstructorParameter): string {
-    return `${name} cannot take "${text}" in its constructor; it can only take ${this.#mountInterface} and interfaces that extend ${this.#producerInterface}, ${this.#consumerInterface} or ${this.#folderInterface}, ` +
+    const parents = this.#parents();
+    return `${name} cannot take "${text}" in its constructor; it can only take ${this.#mountInterface} and interfaces that extend ${parents.slice(0, -1).join(', ')} or ${parents.at(-1)}, ` +
       'written as a name and a type, such as "notes: Notes", with the type imported from the file that declares it';
   }
 

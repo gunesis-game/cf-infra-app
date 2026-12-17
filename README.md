@@ -38,7 +38,7 @@ Then, in each project:
 
    Keep the `contract` that the plugin wrote there. To change the path, publish a new version.
 
-4. If the app sends something to other apps, declare in `src/` which [channel](#messages) it goes to. The root implements it, so the app has no code for that. If the app keeps something itself, ask for a [folder](#folders) in the same way.
+4. If the app sends something to other apps, declare in `src/` which [channel](#messages) it goes to. The root implements it, so the app has no code for that. If the app keeps something itself, ask for a [folder](#folders), or for [files of the user](#files-of-the-user) that follow them to every place, in the same way.
 
    ```ts
    // src/notes.ts
@@ -78,12 +78,12 @@ Then, in each project:
 
 The root creates the app and passes these objects to its constructor; there is nothing to configure. The constructor:
 
-- takes every interface that extends `StateProducer`, `StateConsumer` or `Folder`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
+- takes every interface that extends `StateProducer`, `StateConsumer`, `Folder` or `UserFiles`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
 - names the interface itself as the type, `notes: Notes`, imported from the file that declares it
 
 What belongs to one request or message goes to `handle`, in one object that is described in `config/context.ts`.
 
-One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only what is in a [folder](#folders) is kept. An app that takes one is the exception: at most one instance of it uses the same folder at a time.
+One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only what is in a [folder](#folders) or in [files of the user](#files-of-the-user) is kept. An app that takes a folder is the exception: at most one instance of it uses the same folder at a time.
 
 ### Messages
 
@@ -184,6 +184,36 @@ The constructor takes it like the rest, `data: Data`, and `data.path` is the ful
 
 An app that keeps what other apps send is nothing special: it has a consumer and a folder.
 
+### Files of the user
+
+Text that belongs to the user, and not to the place where the app runs, goes in files of the user: a note written in one place is there when the same user opens the same app in another one. The app declares a flat folder of them in the same way:
+
+```ts
+// src/journal.ts
+import type { UserFiles } from '../config/user-files.ts';
+
+export interface Journal extends UserFiles {}
+```
+
+The constructor takes it like the rest, `journal: Journal`. It has four members, and each takes the `context` that `handle` got:
+
+```ts
+const text = await this.#journal.read(context, 'meeting-notes.md'); // undefined if there is no such file
+await this.#journal.write(context, 'meeting-notes.md', `${text ?? ''}\n- one more`);
+const names = await this.#journal.list(context); // in no particular order
+await this.#journal.remove(context, 'meeting-notes.md'); // nothing happens if it is not there
+```
+
+- **They belong to the user who is signed in where the app runs**, the same user that a producer sends as, also for the context of a message from somebody else. The same app gets the same files in every place where that user runs it.
+- **Only the app itself reaches them.** The name of the interface identifies them, so a renamed one starts with no files. An app can have any number of them.
+- **Text only**, of any kind: notes, Markdown, JSON, CSV or code, kept and returned exactly as it was written. It must be well-formed Unicode, and at most 10 000 000 bytes as UTF-8.
+- **A name** has at most 32 characters: lowercase letters and digits, in words joined by single hyphens, and at most one extension, such as `meeting-notes.md`, `settings.json` or `2026-12-17`. There are no folders inside.
+- A wrong name, text that is too long or not text, and a context that the root did not make, are refused with an error.
+- **A write is whole or not there at all.** When two places write the same name, the last complete write wins. Any number of instances may use the same files at the same time.
+- **When the files are not available, every member throws an error with a `reason`**, which `config/user-files-error.ts` describes. `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended, so the app can tell them to allow it where they signed in. `'unavailable'`: anything else, so the app can try again later. The app learns nothing more, and the rest of it goes on working.
+
+There are no binary files, no sharing between users or apps, no folders inside, no metadata, versions or notifications of changes. How and where the root keeps the files is its own business.
+
 ### Addresses
 
 `mount.pathUrl` is the app's real address, with the declared path and the root's host. Use it to build links: `new URL('list', mount.pathUrl)`. `request.url` is the real URL too, including the path, and the app only gets requests below its path. Do not store or hard-code the host, because the root may choose another one in a later deployment.
@@ -205,6 +235,7 @@ It reads the working tree, not a published package, and runs it under the rules 
 - It serves the app at `http://localhost:8787`, below the path in `pathUrl`. `mount.pathUrl` and `request.url` have that host.
 - Every request and message has the same test user, without sign-in. It is also the user of every message that an app sends.
 - A folder is a real one, in `~/.cf-infra-local/<package>/<interface>`. It is kept between runs.
+- Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, so the only error with a `reason` is `'unavailable'`, when the files cannot be read or written. Its cause goes to the console.
 - To run several projects together, on their channels, give their folders. The first one that subscribes to a hub gets it, and a project that is refused by its channel still answers its own pages.
 - A program that is not an app sends a message with `POST /.cf-infra/channels/<channel>`, and gets the answer. Text arrives as text for a `Content-Type` of `text/*`, JSON or with a `charset`, and as bytes otherwise. The header `cf-infra-delivery` is `answered`, `nobody` (404) when nobody is subscribed, or `no-answer` (502) when no subscriber answered. Requests to that path never reach an app.
 - The logger writes to the console, after the name of the package.
@@ -215,8 +246,8 @@ It reads the working tree, not a published package, and runs it under the rules 
 | `<folder> ...` | The projects to run. The current folder by default |
 | `--port <n>` | `8787` by default. `0` chooses a free one |
 | `--user <id>`, `--email <address>` | The test user, `local-user` and `local-user@localhost` by default |
-| `--data <folder>` | Where the folders are |
-| `--clear` | Empties the folders of these projects first |
+| `--data <folder>` | Where the folders and the files of the users are |
+| `--clear` | Empties the folders of these projects, and removes the files of every user of them, first |
 | `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders still has one |
 
 A test can start it too, with `serve` from the same file. It returns the root, with `origin`, `send(channel, state)` to send as a program that is not an app, and `close()`:
@@ -246,7 +277,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `StateProducer`, `StateConsumer` or `Folder` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `StateProducer`, `StateConsumer`, `Folder` or `UserFiles` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -257,10 +288,10 @@ pnpm fails with an explanation if the project:
 - has such a class whose constructor breaks the rules above, or that extends another class without a constructor of its own
 - exports anything else from the file of that class
 - has such a class on a channel whose name is not a fixed text
-- has an interface that extends `StateProducer`, `StateConsumer` or `Folder` and is not exported with `export interface`, has members of its own, extends anything else, or has the name of another such interface or of one in `config/`
+- has an interface that extends `StateProducer`, `StateConsumer`, `Folder` or `UserFiles` and is not exported with `export interface`, has members of its own, extends anything else, or has the name of another such interface or of one in `config/`
 - has an interface that extends `StateProducer` and does not name its channel with a fixed text
 - has two interfaces that extend `StateConsumer`, or has one while its class is on no channel
-- has a class that implements `StateProducer`, `StateConsumer` or `Folder`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
+- has a class that implements `StateProducer`, `StateConsumer`, `Folder` or `UserFiles`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
@@ -278,7 +309,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `StateProducer`, `StateConsumer` and `Folder`. An app may have its own classes that implement those, except these three, for example to wrap the logger, but the root never sees them.
+An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `StateProducer`, `StateConsumer`, `Folder` and `UserFiles`. An app may have its own classes that implement those, except these four, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -290,19 +321,21 @@ wiring('/path/to/lobby');
 //   app: { name: 'App', file: 'src/app.ts', takes: ['Mount', 'Notes'] },
 //   producers: [{ name: 'Notes', file: 'src/notes.ts', channel: 'notes' }],
 //   folders: [],
+//   userFiles: [],
 // }
 
 wiring('/path/to/notebook');
 // {
-//   app: { name: 'Notebook', file: 'src/notebook.ts', takes: ['Incoming', 'Data'] },
+//   app: { name: 'Notebook', file: 'src/notebook.ts', takes: ['Incoming', 'Data', 'Journal'] },
 //   channel: { kind: 'hub', name: 'notes' },
 //   producers: [],
 //   consumer: { name: 'Incoming', file: 'src/incoming.ts' },
 //   folders: [{ name: 'Data', file: 'src/data.ts' }],
+//   userFiles: [{ name: 'Journal', file: 'src/journal.ts' }],
 // }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `producers`, `consumer` and `folders`. `channel` is absent for an app that is on no channel: `kind` is `'group'` for a `GroupChannel` and `'hub'` for a `HubChannel`. `consumer` is absent for an app that has none. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `producers`, `consumer`, `folders` and `userFiles`. `channel` is absent for an app that is on no channel: `kind` is `'group'` for a `GroupChannel` and `'hub'` for a `HubChannel`. `consumer` is absent for an app that has none. Use `wiring` after `check`; it throws an error if the app has problems.
 
 The root may create any number of instances of any app, also at the same time, and send a request to any of them. The exception is an app with `folders`: at most one instance for the same folder.
 
@@ -337,6 +370,16 @@ For each interface in `folders`, the root creates an object with the `path` of a
 - makes sure that at most one instance uses the same folder at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
 - never reads, writes, checks, moves or backs up what is in a folder, and does not delete it when the app is updated or removed
 - decides where the folders are in the place where the app runs
+
+For each interface in `userFiles`, the root creates an object that implements `UserFiles` and passes it to the constructor. It does not limit the number of instances. The root:
+
+- keeps the files for the user who is signed in where the app runs, as `produce` sends as, never for the sender of a message. It gives the same package and the same name the same files in every place where that user runs it, and gives no other app or user access to them
+- throws an error for a `context` that it did not make itself
+- keeps and returns text exactly as it was written, and refuses with an error, without a `reason`, text that is not a string, is not well-formed Unicode or has more than 10 000 000 bytes as UTF-8, and a name that is not one of the contract's: at most 32 characters, matching `^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+)?$`
+- only gives back the app's own names, never an identifier of its own
+- makes each write whole or not there at all, and lets the last complete write of a name win, also between places
+- throws an error with `reason: 'not-allowed'` while the user has not allowed it to keep their files, or that permission has ended, and with `reason: 'unavailable'` for anything else that keeps it from reading or writing them. It tells the app nothing more, and still creates the app and answers its other members
+- decides how and where it keeps the files
 
 The root also decides how apps are deployed, together or separately, within these limits:
 

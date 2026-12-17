@@ -54,6 +54,7 @@ const channels = new Map<string, 'group' | 'hub'>([['GroupChannel', 'group'], ['
 const producerInterface = 'StateProducer';
 const consumerInterface = 'StateConsumer';
 const folderInterface = 'Folder';
+const userFilesInterface = 'UserFiles';
 const mountInterface = 'Mount';
 
 const files = new TextFiles();
@@ -67,8 +68,8 @@ const finder = new ImplementationFinder(
   files,
   new InterfaceReader(masker),
   new EntryChecker(files, masker, imports, new ConstructorReader(masker), heritage, channelNames, contractDir, channels),
-  new RootInterfaceReader(files, masker, imports, heritage, channelNames, producerInterface, [producerInterface, consumerInterface, folderInterface]),
-  new WiringChecker(contractDir, producerInterface, consumerInterface, folderInterface, mountInterface, [...channels.keys()]),
+  new RootInterfaceReader(files, masker, imports, heritage, channelNames, producerInterface, [producerInterface, consumerInterface, folderInterface, userFilesInterface]),
+  new WiringChecker(contractDir, producerInterface, consumerInterface, folderInterface, userFilesInterface, mountInterface, [...channels.keys()]),
   contractDir,
   sourceDir,
   entryInterface,
@@ -99,7 +100,7 @@ export const check = (dir: string): string[] => checker.check(dir);
 /**
  * For the root: returns the class of the published package that it has to create, what its constructor takes, the
  * channel that the app is on, the channels that it sends state to, how it gets what is sent to its own, and the folders
- * that it needs. It reads the source without running it, and throws an error if it finds problems.
+ * and files of the user that it needs. It reads the source without running it, and throws an error if it finds problems.
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 
