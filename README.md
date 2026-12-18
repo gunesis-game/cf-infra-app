@@ -157,7 +157,7 @@ An app normally only gets requests for its own address. A channel also delivers 
 - **The author chooses the name**, a fixed text between quotes, without a backslash. Apps that use the same name are on the same channel, whatever package they come from. So a `HubChannel` only excludes others with the same name.
 - A name is either a group or a hub at any moment. While a running app is subscribed to it as one kind, a subscriber of the other kind is refused. This cannot be checked before the apps run.
 - An app that is refused, for either reason, is only refused by the channel. It runs, and answers its own pages.
-- There are no other methods. A message arrives through `handle`, like a request, and the rest of the class is as described above.
+- There are no other methods, besides the optional [`beforeStop`](#before-a-stop). A message arrives through `handle`, like a request, and the rest of the class is as described above.
 - The sender can be someone else than the user of the place where the app runs, so the app decides whether to act.
 - A channel only has rules for delivery. It is not tied to users or places: everyone who is subscribed gets the message, including apps of other authors that use the same name. When a running app is subscribed is up to the root.
 - **With a `GroupChannel`, every subscriber handles the message**, so work that changes something can happen more than once. Dropping an answer does not undo that. Every subscriber also sees the whole message and who sent it, and the app that sent it gets it too if it is subscribed.
@@ -195,7 +195,7 @@ import type { UserFiles } from '../config/user-files.ts';
 export interface Journal extends UserFiles {}
 ```
 
-The constructor takes it like the rest, `journal: Journal`. It has four members, and each takes the `context` that `handle` got:
+The constructor takes it like the rest, `journal: Journal`. It has four members, and each takes the `context` that `handle` or [`beforeStop`](#before-a-stop) got:
 
 ```ts
 const text = await this.#journal.read(context, 'meeting-notes.md'); // undefined if there is no such file
@@ -215,6 +215,25 @@ await this.#journal.remove(context, 'meeting-notes.md'); // nothing happens if i
 - **When the files are not available, every member throws an error with a `reason`**, which `config/user-files-error.ts` describes. `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended, so the app can tell them to allow it where they signed in. `'full'`: a write that would add files or text is over the root's limit, and trying again does not help until something is removed, so the app can ask the user to remove files, or remove some itself. `'unavailable'`: anything else, so the app can try again later. The app learns nothing more, and the rest of it goes on working.
 
 There are no binary files, no sharing between users or apps, no folders inside, no metadata, versions or notifications of changes. How and where the root keeps the files is its own business.
+
+### Before a stop
+
+An app that does work no request waits for, such as writing to the files of the user in the background, can finish it before a planned stop by giving its class a `beforeStop` method. It is optional: an app without one works as before.
+
+```ts
+async beforeStop(context: StopContext): Promise<void> {
+  this.#accepting = false;
+  await this.#upload; // the one that is running already
+  if (this.#changed) await this.#journal.write(context, 'tree.json', this.#tree());
+}
+```
+
+- The root calls it once for an instance, before it stops, restarts or replaces it as planned, also for a new version.
+- From then on the instance gets no new requests or messages. The ones that it is handling may finish, also while `beforeStop` runs.
+- `context` is described in `config/stop-context.ts`. The root made it, so the files of the user, `produce` and `consume` accept it until `beforeStop` settles or the grace period is over. `identity` is the user where the app runs, and `consume` returns `undefined` for it.
+- `context.gracePeriod` is how many milliseconds the root waits, and `context.signal` is aborted when that time is over. From then on the root may stop the instance, whether or not it is done.
+- A forced stop or a crash can skip it. So keep what is not done in a [folder](#folders) or in files of the user, tell the user or the log when the work did not finish in time, and finish it at the next start.
+- A rejection is logged, and the root calls nothing of the instance afterwards.
 
 ### Addresses
 
@@ -242,6 +261,8 @@ It reads the working tree, not a published package, and runs it under the rules 
 - A program that is not an app sends a message with `POST /.cf-infra/channels/<channel>`, and gets the answer. Text arrives as text for a `Content-Type` of `text/*`, JSON or with a `charset`, and as bytes otherwise. The header `cf-infra-delivery` is `answered`, `nobody` (404) when nobody is subscribed, or `no-answer` (502) when no subscriber answered. Requests to that path never reach an app.
 - The logger writes to the console, after the name of the package.
 - It does not reload the app after a change. `node --watch` restarts it when a file of the app changes.
+- `close()`, and `Ctrl+C` or the `SIGTERM` that `node --watch` sends before it restarts, stop the apps as planned: [`beforeStop`](#before-a-stop) runs, new requests get a 503, and requests that are being answered may finish, all within the grace period, 10 seconds by default. A second signal stops at once. Windows cannot send `SIGTERM`, so there a restart by `node --watch` is a forced stop, which skips `beforeStop`.
+- With `--fresh`, every instance gets `beforeStop` as soon as it has answered, because the root replaces it then.
 
 | Option | |
 |---|---|
@@ -251,6 +272,7 @@ It reads the working tree, not a published package, and runs it under the rules 
 | `--data <folder>` | Where the folders and the files of the users are |
 | `--clear` | Empties the folders of these projects, and removes the files of every user of them, first |
 | `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders still has one |
+| `--grace <ms>` | How long an instance has for `beforeStop`, and how long `close()` waits at most. `10000` by default |
 
 A test can start it too, with `serve` from the same file. It returns the root, with `origin`, `send(channel, state)` to send as a program that is not an app, and `close()`:
 
@@ -265,6 +287,7 @@ const root = await serve({
   dataDir: '/tmp/data',
   clear: true,
   freshInstances: true,
+  gracePeriod: 1000, // optional, 10000 by default
 });
 const answer = await root.send('notes', 'hello'); // undefined if nobody is subscribed
 await root.close();
@@ -369,7 +392,7 @@ For a `consumer`, the root also creates an object and passes it to the construct
 For each interface in `folders`, the root creates an object with the `path` of a folder that exists, and passes it to the constructor. The root:
 
 - uses the same folder for the same package and the same name after a restart and for the next version in the same place, and gives no other app access to it
-- makes sure that at most one instance uses the same folder at a time, also while it deploys a new version. It lets requests that are being answered finish first, but not without a limit
+- makes sure that at most one instance uses the same folder at a time, also while it deploys a new version and while `beforeStop` of the old instance runs. It lets requests that are being answered finish first, but not without a limit
 - never reads, writes, checks, moves or backs up what is in a folder, and does not delete it when the app is updated or removed
 - decides where the folders are in the place where the app runs
 
@@ -383,6 +406,14 @@ For each interface in `userFiles`, the root creates an object that implements `U
 - makes a write or remove visible in every place before it resolves, so that a later `read` or `list` anywhere returns its result or a newer one
 - throws an error with `reason: 'not-allowed'` while the user has not allowed it to keep their files, or that permission has ended, with `reason: 'full'` for a write that would add files or text over a limit that it has for the user, and with `reason: 'unavailable'` for anything else that keeps it from reading or writing them. It tells the app nothing more, and still creates the app and answers its other members
 - decides how and where it keeps the files
+
+If an instance has a `beforeStop` method, the root calls it before every planned stop of that instance: a restart, a replacement, also by a new version, and any other stop that the root chose. An app without one is stopped as before. The root:
+
+- calls it at most once for an instance, and nothing of the instance afterwards. A forced stop or a crash may skip it
+- sends no new requests or messages to the instance from the moment that it calls it, and lets the ones being handled finish, also at the same time
+- passes a `StopContext` that it made itself, with the user who is signed in where the app runs in `identity`, a logger, the grace period in milliseconds in `gracePeriod`, and a `signal` that it aborts when that period is over. The grace period is bounded, and the same for every instance
+- accepts that context in `UserFiles`, `produce` and `consume` until `beforeStop` settles or the grace period is over, and refuses it with an error afterwards. `consume` returns `undefined` for it, and `produce` sends as that user
+- may stop the instance once the grace period is over, whether or not `beforeStop` has settled, and logs a rejection
 
 The root also decides how apps are deployed, together or separately, within these limits:
 

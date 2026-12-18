@@ -20,17 +20,21 @@ export class LocalParts {
   readonly #folders: LocalFolders;
   readonly #console: Console;
   readonly #freshInstances: boolean;
+  readonly #gracePeriod: number;
+  readonly #defaultGracePeriod = 10_000;
   /** Per level and request, as on the real root. */
   readonly #messageLimit = 50;
   readonly #lengthLimit = 2000;
 
-  constructor(identity: Identity, channels: LocalChannels, contexts: KnownContexts, folders: LocalFolders, console: Console, freshInstances: boolean) {
+  constructor(identity: Identity, channels: LocalChannels, contexts: KnownContexts, folders: LocalFolders, console: Console, freshInstances: boolean, gracePeriod: number | undefined) {
     this.#identity = identity;
     this.#channels = channels;
     this.#contexts = contexts;
     this.#folders = folders;
     this.#console = console;
     this.#freshInstances = freshInstances;
+    this.#gracePeriod = gracePeriod ?? this.#defaultGracePeriod;
+    if (!Number.isFinite(this.#gracePeriod) || this.#gracePeriod < 0) throw new Error(`cf-infra-app: the grace period ${gracePeriod} is not a number of milliseconds`);
   }
 
   /** The app at its address, such as "http://localhost:8787/notes/". */
@@ -38,7 +42,7 @@ export class LocalParts {
     const values = project.wiring.app.takes.map((name) => this.#value(project, address, name));
     // Only one instance may use the same folder.
     const fresh = this.#freshInstances && project.wiring.folders.length === 0;
-    return new LocalApp(project, address, () => new project.App(...values), fresh, this.#identity, this.#contexts, this);
+    return new LocalApp(project, address, () => new project.App(...values), fresh, this.#identity, this.#contexts, this, this.#gracePeriod);
   }
 
   logger(name: string): Logger {

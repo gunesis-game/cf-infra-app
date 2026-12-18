@@ -111,7 +111,7 @@ export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.
 export const serve = async (settings: LocalRootSettings): Promise<LocalRoot> => {
   const channels = new LocalChannels();
   const folders = new LocalFolders(settings.dataDir);
-  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, console, settings.freshInstances);
+  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, console, settings.freshInstances, settings.gracePeriod);
   const loader = new ProjectLoader(checker, finder, contractFiles, manifest);
   const root = new LocalRoot(settings, loader, parts, channels, folders, new HttpBridge(), createServer(), console);
   await root.start();
@@ -122,7 +122,10 @@ export const hooks = {
   updateConfig: (config: Record<string, unknown>) => configurer.updateConfig(config),
 };
 
-/** Run as a command: node pnpmfile.mjs [project folders] [--port 8787] [--user u] [--email e] [--data dir] [--clear] [--fresh] */
+/**
+ * Run as a command: node pnpmfile.mjs [project folders] [--port 8787] [--user u] [--email e] [--data dir] [--clear] [--fresh] [--grace ms]
+ * SIGINT and SIGTERM, which `node --watch` sends to restart, close the root, so that the apps get beforeStop().
+ */
 await new LocalCommand(
   new LocalArguments({
     projects: [process.cwd()],
@@ -131,7 +134,10 @@ await new LocalCommand(
     dataDir: join(homedir(), '.cf-infra-local'),
     clear: false,
     freshInstances: false,
+    gracePeriod: 10_000,
   }),
   serve,
   console,
+  process,
+  ['SIGINT', 'SIGTERM'],
 ).run(import.meta.main, process.argv.slice(2));

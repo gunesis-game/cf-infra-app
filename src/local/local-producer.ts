@@ -1,4 +1,5 @@
 import type { Context } from '../contract/context.ts';
+import type { StopContext } from '../contract/stop-context.ts';
 import type { Identity } from '../contract/identity.ts';
 import type { StateProducer } from '../contract/state-producer.ts';
 import type { KnownContexts } from './known-contexts.ts';
@@ -20,7 +21,7 @@ export class LocalProducer implements StateProducer<string> {
     this.#contexts = contexts;
   }
 
-  async produce(context: Context, state: string | Uint8Array): Promise<Response | undefined> {
+  async produce(context: Context | StopContext, state: string | Uint8Array): Promise<Response | undefined> {
     this.#contexts.state(context);
     if (typeof state !== 'string' && !(state instanceof Uint8Array)) throw new TypeError('the state is not text or bytes');
     // Never the sender of a message that this context belongs to: the user where this app runs.

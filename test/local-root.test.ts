@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { serve } from '../pnpmfile.ts';
+import type { StopContext } from '../src/contract/stop-context.ts';
 import { ConsoleLogger } from '../src/local/console-logger.ts';
+import { KnownContexts } from '../src/local/known-contexts.ts';
 import { LocalArguments } from '../src/local/local-arguments.ts';
+import { LocalCommand } from '../src/local/local-command.ts';
 import { LocalMount } from '../src/local/local-mount.ts';
+import type { LocalRoot } from '../src/local/local-root.ts';
 import type { LocalRootSettings } from '../src/local/local-root-settings.ts';
 import { MemoryQueue } from '../src/local/memory-queue.ts';
 import { Fixtures } from './fixtures.ts';
@@ -322,11 +327,116 @@ test('the logger writes info, warnings and errors to the console', () => {
 });
 
 test('reads its settings from the command line', () => {
-  const defaults = { projects: ['/here'], port: 8787, identity: { user: 'a', email: 'a@b' }, dataDir: '/data', clear: false, freshInstances: false };
+  const defaults = { projects: ['/here'], port: 8787, identity: { user: 'a', email: 'a@b' }, dataDir: '/data', clear: false, freshInstances: false, gracePeriod: 5000 };
   const local = new LocalArguments(defaults);
   assert.deepEqual(local.read([]), defaults);
-  const read = local.read(['one', 'two', '--port', '0', '--user', 'u', '--email', 'e@x', '--data', 'd', '--clear', '--fresh']);
-  assert.deepEqual([read.projects.length, read.port, read.identity, read.clear, read.freshInstances], [2, 0, { user: 'u', email: 'e@x' }, true, true]);
+  const read = local.read(['one', 'two', '--port', '0', '--user', 'u', '--email', 'e@x', '--data', 'd', '--clear', '--fresh', '--grace', '0']);
+  assert.deepEqual([read.projects.length, read.port, read.identity, read.clear, read.freshInstances, read.gracePeriod], [2, 0, { user: 'u', email: 'e@x' }, true, true, 0]);
   assert.throws(() => local.read(['--port', 'x']), /not a port/);
+  assert.throws(() => local.read(['--grace', '1.5']), /not a number of milliseconds/);
   assert.throws(() => local.read(['--other']), /Unknown option/);
+});
+
+/** Keeps texts in a field, without waiting, and writes them to the files of the user only before it stops. */
+const flusher = `${contract}import type { Journal } from './journal.ts';
+export class Flusher implements Bootstrap {
+  #journal; #pending = [];
+  constructor(journal: Journal) { this.#journal = journal; }
+  async handle(context) {
+    const url = new URL(context.request.url);
+    if (url.pathname.endsWith('/queue')) { this.#pending.push(url.searchParams.get('text')); return new Response('queued'); }
+    const names = await this.#journal.list(context);
+    return Response.json({ queued: names.filter((name) => name.startsWith('q-')).map((name) => name.slice(2)).sort(), stop: JSON.parse((await this.#journal.read(context, 'stop.json')) ?? 'null') });
+  }
+  async beforeStop(context) {
+    for (const text of this.#pending) await this.#journal.write(context, 'q-' + text, text);
+    await this.#journal.write(context, 'stop.json', JSON.stringify({ gracePeriod: context.gracePeriod, aborted: context.signal.aborted, identity: context.identity }));
+  }
+}
+`;
+
+/** Takes its time in beforeStop, as the query of its last request said: "wait" for a while, "hang" forever, or "fail". */
+const slow = `${contract}
+export class Slow implements Bootstrap {
+  #how = 'wait';
+  async handle(context) { this.#how = new URL(context.request.url).searchParams.get('how') ?? this.#how; return new Response('ok'); }
+  async beforeStop(context) {
+    if (this.#how === 'fail') throw new Error('flush failed');
+    if (this.#how === 'hang') return new Promise(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+`;
+
+test('close() gives the instance beforeStop, with a context that the files of the user accept and the grace period', async (t) => {
+  const projects = new Projects(t);
+  const dir = await projects.project('flusher', '/', flusher);
+  const root = await projects.serve([dir], { gracePeriod: 2000 });
+  assert.deepEqual([await text(root, '/queue?text=a'), await text(root, '/queue?text=b')], ['queued', 'queued']);
+  assert.deepEqual(JSON.parse(await text(root, '/')), { queued: [], stop: null });
+  await root.close();
+  const again = await projects.serve([dir]);
+  assert.deepEqual(JSON.parse(await text(again, '/')), { queued: ['a', 'b'], stop: { gracePeriod: 2000, aborted: false, identity } });
+});
+
+test('with --fresh, every instance gets beforeStop once it has answered', async (t) => {
+  const projects = new Projects(t);
+  const dir = await projects.project('flusher', '/', flusher);
+  const root = await projects.serve([dir], { freshInstances: true });
+  await text(root, '/queue?text=a');
+  await text(root, '/queue?text=b');
+  await root.close();
+  assert.deepEqual(JSON.parse(await text(await projects.serve([dir]), '/')).queued, ['a', 'b']);
+});
+
+test('a stopping app gets no new requests, and the root waits for beforeStop at most the grace period', async (t) => {
+  const projects = new Projects(t);
+  const warned = t.mock.method(console, 'warn', () => undefined);
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const dir = await projects.project('slow', '/', slow);
+  const waiting = await projects.serve([dir], { gracePeriod: 5000 });
+  await text(waiting, '/');
+  const closed = waiting.close();
+  const during = await fetch(`${waiting.origin}/`);
+  assert.deepEqual([during.status, await during.text()], [503, 'slow is stopping']);
+  await closed;
+  const hanging = await projects.serve([dir], { gracePeriod: 50 });
+  await text(hanging, '/?how=hang');
+  const started = performance.now();
+  await hanging.close();
+  assert.ok(performance.now() - started < 2000);
+  assert.match(String(warned.mock.calls.at(-1)?.arguments[1]), /beforeStop\(\) did not finish within the grace period of 50 ms/);
+  const failing = await projects.serve([dir]);
+  await text(failing, '/?how=fail');
+  await failing.close();
+  assert.match(String(logged.mock.calls.at(-1)?.arguments[1]), /flush failed/);
+});
+
+test('the context of a stop is refused once the stop is over', () => {
+  const contexts = new KnownContexts();
+  const context = { identity, logger: undefined, gracePeriod: 1, signal: new AbortController().signal } as unknown as StopContext;
+  contexts.add(context, undefined);
+  assert.equal(contexts.state(context), undefined);
+  contexts.end(context);
+  assert.throws(() => contexts.state(context), /the stop that this context belongs to is over/);
+  assert.throws(() => contexts.state({ ...context }), /pass the same context/);
+});
+
+test('a signal to stop closes the root first, and a second one stops at once', async () => {
+  const signals = new EventEmitter();
+  const exits: number[] = [];
+  let closing = (): void => {};
+  let closes = 0;
+  const root = { report: () => [], close: () => new Promise<void>((resolve) => { closes++; closing = resolve; }) } as unknown as LocalRoot;
+  const process = Object.assign(signals, { exit: (code: number) => exits.push(code) }) as unknown as NodeJS.Process;
+  const quiet = { info: () => undefined, error: () => undefined } as unknown as Console;
+  const defaults = { projects: [], port: 0, identity, dataDir: '/data', clear: false, freshInstances: false };
+  await new LocalCommand(new LocalArguments(defaults), async () => root, quiet, process, ['SIGTERM']).run(true, []);
+  signals.emit('SIGTERM');
+  assert.deepEqual([closes, exits], [1, []]);
+  closing();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(exits, [0]);
+  signals.emit('SIGTERM');
+  assert.deepEqual([closes, exits], [1, [0, 1]]);
 });

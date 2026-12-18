@@ -1,4 +1,5 @@
 import type { Context } from './context.ts';
+import type { StopContext } from './stop-context.ts';
 
 /**
  * Sends state to a channel. The root implements this, never the app: an author only names the channel, with a fixed
@@ -18,10 +19,10 @@ export interface StateProducer<Channel extends string> {
    * The sender is always the user who is signed in where this app runs. For an ordinary request, that is the user of
    * its `context`. For the context of a message, it is not whoever sent that one: an app cannot send on as somebody
    * else. It can say in the state who something came from, but to the one who gets it that is only a claim by this app.
-   * Pass the same `context` that `handle` got, not a copy.
+   * Pass the same `context` that `handle` or `beforeStop` got, not a copy. That of a stop that is over is refused.
    *
    * Throws an error if somebody is subscribed but no answer came, for example because the subscriber stopped or threw
    * an error. It may have handled the state or not.
    */
-  produce(context: Context, state: string | Uint8Array): Promise<Response | undefined>;
+  produce(context: Context | StopContext, state: string | Uint8Array): Promise<Response | undefined>;
 }

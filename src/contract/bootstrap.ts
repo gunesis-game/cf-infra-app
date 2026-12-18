@@ -1,4 +1,5 @@
 import type { Context } from './context.ts';
+import type { StopContext } from './stop-context.ts';
 
 /**
  * The entry point of an app. The app's class implements exactly one interface: this one, or `GroupChannel` or
@@ -11,8 +12,24 @@ import type { Context } from './context.ts';
  * The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of
  * them may get a request, and they do not share their fields. Only what is in a `Folder` or in `UserFiles` is
  * kept. The one exception is an app that takes a `Folder`: at most one instance of it uses the same folder at a time.
+ * An instance that still has work to finish when it is stopped, such as writes that no request waits for, can
+ * implement `beforeStop`.
  */
 export interface Bootstrap {
   /** Answers the request, or the message if the app is on a channel. */
   handle(context: Context): Promise<Response>;
+  /**
+   * Optional. The root calls it once before it stops this instance as planned: when it restarts or replaces it, also by
+   * a new version, or stops it for any other reason that it chose. The instance can then finish its work, such as
+   * writes to `UserFiles` that no request waited for, and resolves when it is done.
+   *
+   * - From the moment that it is called, the instance gets no new requests or messages. The ones that it is handling
+   *   already may finish, also while this runs.
+   * - `context.gracePeriod` says how long the root waits, and `context.signal` is aborted when that time is over. From
+   *   then on the root may stop the instance, whether or not this has resolved, so keep what is not done yet in a
+   *   `Folder` or in `UserFiles`, and finish it at the next start.
+   * - A forced stop or a crash can skip it, so it is a last chance, not a promise.
+   * - A rejection is logged and changes nothing else. The root calls nothing of the instance afterwards.
+   */
+  beforeStop?(context: StopContext): Promise<void>;
 }

@@ -28,6 +28,7 @@ export class LocalRoot {
   #apps: LocalApp[] = [];
   readonly #refused = new Map<LocalApp, string>();
   #origin = '';
+  #closed: Promise<void> | undefined;
 
   constructor(
     settings: LocalRootSettings,
@@ -93,8 +94,19 @@ export class LocalRoot {
     return this.#channels.send(channel, state, this.#settings.identity, undefined);
   }
 
-  async close(): Promise<void> {
+  /**
+   * Stops every app as planned: no new messages, a 503 for new requests, and `beforeStop` for the instances that have it.
+   * Waits for that and for the requests that are being answered, at most the grace period, and then closes every
+   * connection. Calling it again returns the same promise.
+   */
+  close(): Promise<void> {
+    this.#closed ??= this.#close();
+    return this.#closed;
+  }
+
+  async #close(): Promise<void> {
     for (const app of this.#apps) if (app.hasChannel && !this.#refused.has(app)) this.#channels.unsubscribe(app);
+    await Promise.all(this.#apps.map((app) => app.stop()));
     this.#apps = [];
     if (!this.#server.listening) return;
     const closed = new Promise<void>((resolve) => this.#server.close(() => resolve()));

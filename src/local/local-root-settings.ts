@@ -14,4 +14,9 @@ export interface LocalRootSettings {
   readonly clear: boolean;
   /** Creates a new instance for every request and message, except of an app with folders, so that state kept in fields shows up. */
   readonly freshInstances: boolean;
+  /**
+   * How many milliseconds an instance has for `beforeStop` when it is stopped as planned, 10 000 by default. `close()`
+   * waits that long at most, also for requests that are being answered.
+   */
+  readonly gracePeriod?: number;
 }

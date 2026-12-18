@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Context } from '../contract/context.ts';
+import type { StopContext } from '../contract/stop-context.ts';
 import type { UserFiles } from '../contract/user-files.ts';
 import type { KnownContexts } from './known-contexts.ts';
 import { LocalUserFilesError } from './local-user-files-error.ts';
@@ -29,7 +30,7 @@ export class LocalUserFiles implements UserFiles {
     this.#console = console;
   }
 
-  async read(context: Context, name: string): Promise<string | undefined> {
+  async read(context: Context | StopContext, name: string): Promise<string | undefined> {
     this.#check(context, name);
     try {
       return await readFile(this.#path(name), 'utf8');
@@ -39,7 +40,7 @@ export class LocalUserFiles implements UserFiles {
     }
   }
 
-  async write(context: Context, name: string, text: string): Promise<void> {
+  async write(context: Context | StopContext, name: string, text: string): Promise<void> {
     this.#check(context, name);
     if (typeof text !== 'string') throw new TypeError('the text of a file must be a string');
     if (!text.isWellFormed()) throw new TypeError(`the text of "${name}" has lone surrogates, so it is not well-formed Unicode`);
@@ -58,7 +59,7 @@ export class LocalUserFiles implements UserFiles {
     }
   }
 
-  async list(context: Context): Promise<readonly string[]> {
+  async list(context: Context | StopContext): Promise<readonly string[]> {
     this.#contexts.state(context);
     let entries: string[];
     try {
@@ -71,7 +72,7 @@ export class LocalUserFiles implements UserFiles {
     return Object.freeze(names.filter((name) => this.#valid(name)).sort());
   }
 
-  async remove(context: Context, name: string): Promise<void> {
+  async remove(context: Context | StopContext, name: string): Promise<void> {
     this.#check(context, name);
     try {
       await rm(this.#path(name), { force: true });
@@ -80,7 +81,7 @@ export class LocalUserFiles implements UserFiles {
     }
   }
 
-  #check(context: Context, name: string): void {
+  #check(context: Context | StopContext, name: string): void {
     this.#contexts.state(context);
     if (typeof name !== 'string' || !this.#valid(name)) {
       throw new TypeError(`"${String(name)}" is not the name of a file: at most ${this.#maxLength} characters, lowercase words of letters and digits joined by single hyphens, and at most one extension, such as "meeting-notes.md"`);

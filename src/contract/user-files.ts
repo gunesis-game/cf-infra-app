@@ -1,4 +1,5 @@
 import type { Context } from './context.ts';
+import type { StopContext } from './stop-context.ts';
 
 /**
  * Text files that belong to the user, not to the place where the app runs: a note written in one place is there when
@@ -29,17 +30,17 @@ import type { Context } from './context.ts';
  * - **Space.** The contract sets no limit on the number of files or on their total size, but a root may have one for
  *   each user. When it is reached, a write that would add files or text throws a `UserFilesError` with reason `'full'`.
  *
- * Every member takes the same `context` that `handle` got, not a copy, and throws an error for one that the root did not
- * make. When the files are not available, every member throws a `UserFilesError`, whose `reason` tells the app what it
+ * Every member takes the same `context` that `handle` or `beforeStop` got, not a copy, and throws an error for one that
+ * the root did not make, or for that of a stop that is over. When the files are not available, every member throws a `UserFilesError`, whose `reason` tells the app what it
  * can do. The app learns nothing more from the root, and its other members go on working.
  */
 export interface UserFiles {
   /** Returns the text of the file, or undefined if there is no file with this name. */
-  read(context: Context, name: string): Promise<string | undefined>;
+  read(context: Context | StopContext, name: string): Promise<string | undefined>;
   /** Creates the file, or replaces all of its text. Once it resolves, every place sees this text. */
-  write(context: Context, name: string, text: string): Promise<void>;
+  write(context: Context | StopContext, name: string, text: string): Promise<void>;
   /** Returns the names of all files, in no particular order. */
-  list(context: Context): Promise<readonly string[]>;
+  list(context: Context | StopContext): Promise<readonly string[]>;
   /** Removes the file. Removing a name that has no file does nothing. Once it resolves, no place sees the file. */
-  remove(context: Context, name: string): Promise<void>;
+  remove(context: Context | StopContext, name: string): Promise<void>;
 }
