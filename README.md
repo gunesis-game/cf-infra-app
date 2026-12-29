@@ -78,7 +78,7 @@ Then, in each project:
 
 The root creates the app and passes these objects to its constructor; there is nothing to configure. The constructor:
 
-- takes every interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles` or `FileShare`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
+- takes every interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
 - names the interface itself as the type, `notes: Notes`, imported from the file that declares it
 
 What belongs to one request or message goes to `handle`, in one object that is described in `config/context.ts`.
@@ -259,6 +259,48 @@ When it does not work, `fetch` throws an error with a `reason`, which `config/fi
 
 There is no progress, no copying of whole folders, no continuing of a copy that was interrupted, and an offer does not survive a restart.
 
+### Child processes
+
+An app that has to run another program, such as a compiler or a program that it built, asks for permission and names the programs. An app that does not ask cannot start any.
+
+```ts
+// src/programs.ts
+import type { ChildProcesses } from '../config/child-processes.ts';
+
+export interface Programs extends ChildProcesses<
+  | 'package:@example/python/python.exe'   // in a package that the app depends on
+  | 'package:@example/compiler/'           // every program in this folder of a package, and in the ones below it
+  | 'folder:Builds/*/engine.exe'           // in a Folder of the app, for what it builds itself
+> {}
+```
+
+The constructor takes it like the rest, `programs: Programs`. It has no members: the app starts the programs itself, with `node:child_process`, and Node.js finds the ones in packages:
+
+```ts
+const python = fileURLToPath(import.meta.resolve('@example/python/python.exe'));
+const child = spawn(python, ['build.py'], { cwd: this.#builds.path });
+```
+
+- An app has at most one of these. The names are fixed texts between quotes, with forward slashes. `*` stands for any characters in one part of the path, and a text that ends with `/` names everything in that folder.
+- **The list covers everything that runs because of the app**, also what its programs start themselves. A compiler starts several others, and each has to be named. So does what a user can make a program do, such as opening a web page from its Help menu: name it, or switch that off.
+- **The root ends any other program at once, and stops the app too.** It is a planned stop, so the app gets [`beforeStop`](#before-a-stop), and starts again when it is next used. The log says which program it was.
+- **A program is named by where it is.** One with the same name in another place is not on the list.
+- **`package:` is the normal case.** The package must be in the `dependencies` of the app, so add it before you name it. It has to contain the program itself, because install scripts do not run. A package for one operating system says so in its `os` and `cpu`. Installed packages are not changed, so a program that writes next to itself has to be told not to, or be copied to a [folder](#folders) first.
+- **`folder:` is only for what the app makes itself**: a program that it built, or put together from several packages.
+- **A program of the operating system cannot be named**, such as `cmd.exe` or PowerShell. Start programs directly, and not through a shell: no `exec`, and no `shell: true`. What the operating system starts by itself, such as `conhost.exe` on Windows, needs no name.
+
+**An app is busy as long as one of its programs has not ended.** The root sees that itself. It puts off a stop that can wait, such as the one for a new version, until the app is not busy, and shows the user that it waits. There is no longest time, so end programs that are not needed any more. If the user closes or restarts the root meanwhile, it asks first.
+
+**The app ends its programs, and leaves none behind.** Ask a program to finish in the way that it understands, such as by closing its input, wait, and end it by force only if it does not. Make sure that what it started is gone too. On Windows, `kill()` is always by force, with any signal, and does not end what the program started. For a stop that cannot wait, do this in `beforeStop`. What is left when the instance has ended is ended by the root and logged. That is a safety net, not a way to clean up.
+
+**What this does not protect against**, for authors and for whoever reviews an app:
+
+- The list limits which programs run, not what they do. A child process is not held to the limits of the app: it can read, write and connect to whatever the user of that place can.
+- A program that runs scripts, such as Python, does whatever its script says. A program that the app built itself is new each time.
+- A program can ask the operating system to start another one for it. That is not a child process of the app, and the root may not see it.
+
+So review an app that asks before it is published. The list shows what to look at.
+
 ### Before a stop
 
 An app that does work no request waits for, such as writing to the files of the user in the background, can finish it before a planned stop by giving its class a `beforeStop` method. It is optional: an app without one works as before.
@@ -299,6 +341,7 @@ It reads the working tree, not a published package, and runs it under the rules 
 - It serves the app at `http://localhost:8787`, below the path in `pathUrl`. `mount.pathUrl` and `request.url` have that host.
 - Every request and message has the same test user, without sign-in. It is also the user of every message that an app sends.
 - A folder is a real one, in `~/.cf-infra-local/<package>/<interface>`. It is kept between runs.
+- On Windows, it warns once about each program that runs because of an app that asks for [child processes](#child-processes) and that no app names, with its full path, also when another program started it. It ends none, and does not wait for the ones that are working when it closes. All apps run in one process, so it compares with the lists of all of them. Elsewhere it cannot watch, and says so at the start. It only watches if one of the apps asks: an app that does not ask can start programs here, but not on the real root.
 - Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, and have no limit of their own, so an error with a `reason` is `'full'` when the disk is full, or `'unavailable'` when the files cannot be read or written for another reason. Its cause goes to the console.
 - An app can fetch a file that any app of the same local root offers. A local root that runs separately cannot reach it, so there the offer is `'gone'`. The cause of an error with the reason `'full'`, and of an unexpected one, goes to the console.
 - To run several projects together, on their channels, give their folders. The first one that subscribes to a hub gets it, and a project that is refused by its channel still answers its own pages.
@@ -315,7 +358,7 @@ It reads the working tree, not a published package, and runs it under the rules 
 | `--user <id>`, `--email <address>` | The test user, `local-user` and `local-user@localhost` by default |
 | `--data <folder>` | Where the folders and the files of the users are |
 | `--clear` | Empties the folders of these projects, and removes the files of every user of them, first |
-| `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders still has one |
+| `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders or child processes still has one |
 | `--grace <ms>` | How long an instance has for `beforeStop`, and how long `close()` waits at most. `10000` by default |
 
 A test can start it too, with `serve` from the same file. It returns the root, with `origin`, `send(channel, state)` to send as a program that is not an app, and `close()`:
@@ -346,7 +389,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `StateProducer`, `StateConsumer`, `Folder`, `UserFiles` or `FileShare` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -357,11 +400,12 @@ pnpm fails with an explanation if the project:
 - has such a class whose constructor breaks the rules above, or that extends another class without a constructor of its own
 - exports anything else from the file of that class
 - has such a class on a channel whose name is not a fixed text
-- has an interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles` or `FileShare` and is not exported with `export interface`, has members of its own, extends anything else, or has the name of another such interface or of one in `config/`
+- has an interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses` and is not exported with `export interface`, has members of its own, extends anything else, or has the name of another such interface or of one in `config/`
 - has an interface that extends `StateProducer` and does not name its channel with a fixed text
 - has an interface that extends `FileShare`, and none that extends `Folder`
+- has two interfaces that extend `ChildProcesses`, or one with a text that cannot be read, a package that is not in `dependencies`, or a folder that no interface of the app declares
 - has two interfaces that extend `StateConsumer`, or has one while its class is on no channel
-- has a class that implements `StateProducer`, `StateConsumer`, `Folder`, `UserFiles` or `FileShare`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
+- has a class that implements `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
@@ -379,7 +423,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `StateProducer`, `StateConsumer`, `Folder`, `UserFiles` and `FileShare`. An app may have its own classes that implement those, except these five, for example to wrap the logger, but the root never sees them.
+An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` and `ChildProcesses`. An app may have its own classes that implement those, except these six, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -405,9 +449,28 @@ wiring('/path/to/notebook');
 //   userFiles: [{ name: 'Journal', file: 'src/journal.ts' }],
 //   fileShares: [],
 // }
+
+wiring('/path/to/builder').childProcesses;
+// {
+//   name: 'Programs',
+//   file: 'src/programs.ts',
+//   programs: [
+//     { from: 'package', name: '@example/python', path: 'python.exe' },
+//     { from: 'folder', name: 'Builds', path: '*/engine.exe' },
+//   ],
+// }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `producers`, `consumer`, `folders`, `userFiles` and `fileShares`. `channel` is absent for an app that is on no channel: `kind` is `'group'` for a `GroupChannel` and `'hub'` for a `HubChannel`. `consumer` is absent for an app that has none. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `producers`, `consumer`, `folders`, `userFiles`, `fileShares` and `childProcesses`. `channel` is absent for an app that is on no channel: `kind` is `'group'` for a `GroupChannel` and `'hub'` for a `HubChannel`. `consumer` is absent for an app that has none, and `childProcesses` for one that may not start any program. Use `wiring` after `check`; it throws an error if the app has problems.
+
+If there are `childProcesses`, the app may start those programs, and no app without them may start any. A root that restricts its apps:
+
+- passes the constructor an object without members for the interface
+- compares full paths, with links resolved, and ignores case on Windows. `name` is a package that the app depends on, or an interface in `folders`. `path` is relative to it. `*` stands for any characters in one part, and a `path` that is empty or ends with `/` is every program in that folder and below it
+- starts watching before the app's own code runs, and refuses to run such an app where it cannot watch
+- ends a program that is not in the list, also one that another program started, and logs its full path. Then it stops the app as planned, goes on ending such programs meanwhile, and starts the app again when it is next used. It allows what the operating system starts by itself
+- puts off a planned stop that can wait until no program of the app is running, and shows the user which app an update waits for. It asks the user before it closes or restarts while an app is busy
+- ends and logs what is left when an instance has ended, also after a crash
 
 The root may create any number of instances of any app, also at the same time, and send a request to any of them. The exception is an app with `folders`: at most one instance for the same folder.
 

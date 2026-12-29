@@ -1,4 +1,5 @@
 import type { FoundChannel } from './found-channel.ts';
+import type { FoundChildProcesses } from './found-child-processes.ts';
 import type { FoundInterface } from './found-interface.ts';
 import type { FoundProducer } from './found-producer.ts';
 import type { WiredClass } from './wired-class.ts';
@@ -18,4 +19,6 @@ export interface Wiring {
   readonly userFiles: FoundInterface[];
   /** The interfaces with which the app offers and fetches files. An app that has one also has a folder. */
   readonly fileShares: FoundInterface[];
+  /** The programs that may run because of the app. Not there if the app may not start any. */
+  readonly childProcesses?: FoundChildProcesses;
 }

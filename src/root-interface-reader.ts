@@ -4,6 +4,8 @@ import type { HeritageReader } from './heritage-reader.ts';
 import type { ImplementingClass } from './implementing-class.ts';
 import type { ImportReader } from './import-reader.ts';
 import type { Imported } from './imported.ts';
+import type { FoundProgram } from './found-program.ts';
+import type { ProgramReader } from './program-reader.ts';
 import type { RootInterface } from './root-interface.ts';
 import type { RootInterfaceReport } from './root-interface-report.ts';
 import type { SourceMasker } from './source-masker.ts';
@@ -16,17 +18,21 @@ export class RootInterfaceReader {
   readonly #imports: ImportReader;
   readonly #heritage: HeritageReader;
   readonly #channelNames: ChannelNameReader;
+  readonly #programs: ProgramReader;
   readonly #channelInterface: string;
+  readonly #childProcessesInterface: string;
   readonly #parents: string[];
 
-  /** Takes the interface of the contract that names a channel, and all interfaces that an app can extend. */
+  /** Takes the interfaces of the contract that name a channel and programs, and all interfaces that an app can extend. */
   constructor(
     files: TextFiles,
     masker: SourceMasker,
     imports: ImportReader,
     heritage: HeritageReader,
     channelNames: ChannelNameReader,
+    programs: ProgramReader,
     channelInterface: string,
+    childProcessesInterface: string,
     parents: string[],
   ) {
     this.#files = files;
@@ -34,7 +40,9 @@ export class RootInterfaceReader {
     this.#imports = imports;
     this.#heritage = heritage;
     this.#channelNames = channelNames;
+    this.#programs = programs;
     this.#channelInterface = channelInterface;
+    this.#childProcessesInterface = childProcessesInterface;
     this.#parents = parents;
   }
 
@@ -56,13 +64,18 @@ export class RootInterfaceReader {
       if (heritage.types.length > 1) problems.push(`${name} can only extend ${parent}`);
       if (!/^\s*\}/.test(code.slice(heritage.body))) problems.push(`${name} cannot have members of its own, because the root implements it`);
       let channel = '';
+      let programs: FoundProgram[] = [];
       if (parent === this.#channelInterface) {
         channel = this.#channelNames.read(type.argument, type.argumentStart, source) ?? '';
         if (channel === '') problems.push(`${name} must name its channel with a fixed text, such as "${parent}<'notes'>"`);
+      } else if (parent === this.#childProcessesInterface) {
+        const report = this.#programs.read(type.argument ?? '', type.argumentStart, source);
+        programs = report.programs;
+        problems.push(...report.unreadable.map((text) => `${name} must name its programs with fixed texts, such as "${parent}<'package:@example/python/python.exe' | 'folder:Builds/*/engine.exe'>"${text === '' ? '' : `, and not with ${text}`}`));
       } else if (type.argument !== undefined) {
         problems.push(`${name} must extend ${parent} without anything between angle brackets`);
       }
-      interfaces.push({ name, file, parent, channel });
+      interfaces.push({ name, file, parent, channel, programs });
     }
     return { problems, interfaces, classes: this.#classes(code, file, imported) };
   }

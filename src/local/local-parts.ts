@@ -49,8 +49,8 @@ export class LocalParts {
   app(project: LoadedProject, address: string): LocalApp {
     const stopped = new AbortController();
     const values = project.wiring.app.takes.map((name) => this.#value(project, address, name, stopped.signal));
-    // Only one instance may use the same folder.
-    const fresh = this.#freshInstances && project.wiring.folders.length === 0;
+    // Only one instance may use the same folder, and an instance is not replaced while its programs are working.
+    const fresh = this.#freshInstances && project.wiring.folders.length === 0 && project.wiring.childProcesses === undefined;
     return new LocalApp(project, address, () => new project.App(...values), fresh, this.#identity, this.#contexts, this, this.#gracePeriod, stopped);
   }
 
@@ -71,6 +71,8 @@ export class LocalParts {
       const paths = new FolderPaths(wiring.folders.map((folder) => this.#folders.path(packageName, folder.name)));
       return new LocalFileShare(paths, this.#folders.incoming(packageName), this.#offers, this.#copier, this.#contexts, stopped, this.#console);
     }
+    // The app starts the programs itself.
+    if (name === wiring.childProcesses?.name) return Object.freeze({});
     return Object.freeze({ path: this.#folders.path(packageName, name) });
   }
 }

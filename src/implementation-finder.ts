@@ -5,6 +5,7 @@ import type { ExportsReport } from './exports-report.ts';
 import type { FoundClass } from './found-class.ts';
 import type { ImplementingClass } from './implementing-class.ts';
 import type { InterfaceReader } from './interface-reader.ts';
+import type { PackageManifest } from './package-manifest.ts';
 import type { RootInterface } from './root-interface.ts';
 import type { RootInterfaceReader } from './root-interface-reader.ts';
 import type { TextFiles } from './text-files.ts';
@@ -18,6 +19,7 @@ import type { Wiring } from './wiring.ts';
  */
 export class ImplementationFinder {
   readonly #files: TextFiles;
+  readonly #manifest: PackageManifest;
   readonly #interfaceReader: InterfaceReader;
   readonly #entryChecker: EntryChecker;
   readonly #rootInterfaces: RootInterfaceReader;
@@ -30,6 +32,7 @@ export class ImplementationFinder {
   /** Takes the entry interface, which names the export, and the ones that extend it and can be implemented instead. */
   constructor(
     files: TextFiles,
+    manifest: PackageManifest,
     interfaceReader: InterfaceReader,
     entryChecker: EntryChecker,
     rootInterfaces: RootInterfaceReader,
@@ -40,6 +43,7 @@ export class ImplementationFinder {
     channelInterfaces: string[],
   ) {
     this.#files = files;
+    this.#manifest = manifest;
     this.#interfaceReader = interfaceReader;
     this.#entryChecker = entryChecker;
     this.#rootInterfaces = rootInterfaces;
@@ -73,7 +77,7 @@ export class ImplementationFinder {
       if (found !== undefined) problems.push(`both ${found} and ${path} implement ${choice}; the root needs exactly one`);
       found = path;
     }
-    problems.push(...this.#wiringChecker.check(entries, classes, own, contractFiles));
+    problems.push(...this.#wiringChecker.check(entries, classes, own, contractFiles, Object.keys(this.#manifest.read(dir).dependencies ?? {})));
     if (found === undefined) {
       problems.push(`no class in ${this.#sourceDir}/ implements ${choice}`);
       return { problems, exports: {}, wiring: undefined };

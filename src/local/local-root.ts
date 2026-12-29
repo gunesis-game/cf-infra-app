@@ -1,10 +1,13 @@
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { CheckedProject } from './checked-project.ts';
 import type { HttpBridge } from './http-bridge.ts';
+import type { LoadedProject } from './loaded-project.ts';
 import type { LocalApp } from './local-app.ts';
 import type { LocalChannels } from './local-channels.ts';
 import type { LocalFolders } from './local-folders.ts';
 import type { LocalParts } from './local-parts.ts';
+import type { LocalPrograms } from './local-programs.ts';
 import type { LocalRootSettings } from './local-root-settings.ts';
 import type { ProjectLoader } from './project-loader.ts';
 
@@ -18,6 +21,7 @@ export class LocalRoot {
   readonly #parts: LocalParts;
   readonly #channels: LocalChannels;
   readonly #folders: LocalFolders;
+  readonly #programs: LocalPrograms;
   readonly #bridge: HttpBridge;
   readonly #server: Server;
   readonly #console: Console;
@@ -36,6 +40,7 @@ export class LocalRoot {
     parts: LocalParts,
     channels: LocalChannels,
     folders: LocalFolders,
+    programs: LocalPrograms,
     bridge: HttpBridge,
     server: Server,
     console: Console,
@@ -45,6 +50,7 @@ export class LocalRoot {
     this.#parts = parts;
     this.#channels = channels;
     this.#folders = folders;
+    this.#programs = programs;
     this.#bridge = bridge;
     this.#server = server;
     this.#console = console;
@@ -57,13 +63,25 @@ export class LocalRoot {
 
   /** Throws an error, and serves nothing, if a project does not comply or two have the same path. */
   async start(): Promise<void> {
-    const projects = [];
-    for (const dir of this.#settings.projects) projects.push(await this.#loader.load(dir));
-    for (const [index, project] of projects.entries()) {
-      const same = projects.slice(0, index).find((other) => other.path === project.path || other.name === project.name);
+    const checked = this.#settings.projects.map((dir) => this.#loader.check(dir));
+    for (const [index, project] of checked.entries()) {
+      const same = checked.slice(0, index).find((other) => other.path === project.path || other.name === project.name);
       if (same) throw new Error(`cf-infra-app: ${project.dir} has the ${same.path === project.path ? `path ${project.path}` : `name ${project.name}`} of ${same.dir}`);
     }
-    if (this.#settings.clear) for (const project of projects) this.#folders.clear(project.name);
+    if (this.#settings.clear) for (const project of checked) this.#folders.clear(project.name);
+    try {
+      // Before any code of the apps runs.
+      await this.#programs.watch(checked);
+      await this.#run(checked);
+    } catch (error) {
+      await this.#programs.stop();
+      throw error;
+    }
+  }
+
+  async #run(checked: CheckedProject[]): Promise<void> {
+    const projects: LoadedProject[] = [];
+    for (const project of checked) projects.push(await this.#loader.load(project));
     // Until the apps are there, every request gets a 404.
     this.#server.on('request', (incoming: IncomingMessage, outgoing: ServerResponse) => void this.#serve(incoming, outgoing));
     await new Promise<void>((resolve, reject) => {
@@ -108,6 +126,7 @@ export class LocalRoot {
     for (const app of this.#apps) if (app.hasChannel && !this.#refused.has(app)) this.#channels.unsubscribe(app);
     await Promise.all(this.#apps.map((app) => app.stop()));
     this.#apps = [];
+    await this.#programs.stop();
     if (!this.#server.listening) return;
     const closed = new Promise<void>((resolve) => this.#server.close(() => resolve()));
     this.#server.closeAllConnections();

@@ -12,7 +12,7 @@ export interface LocalRootSettings {
   readonly dataDir: string;
   /** Empties the folders and the files of the users of these projects before they start. */
   readonly clear: boolean;
-  /** Creates a new instance for every request and message, except of an app with folders, so that state kept in fields shows up. */
+  /** Creates a new instance for every request and message, except of an app with folders or child processes, so that state kept in fields shows up. */
   readonly freshInstances: boolean;
   /**
    * How many milliseconds an instance has for `beforeStop` when it is stopped as planned, 10 000 by default. `close()`

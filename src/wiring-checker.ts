@@ -13,6 +13,7 @@ export class WiringChecker {
   readonly #folderInterface: string;
   readonly #userFilesInterface: string;
   readonly #fileShareInterface: string;
+  readonly #childProcessesInterface: string;
   readonly #mountInterface: string;
   readonly #channelInterfaces: string[];
 
@@ -24,6 +25,7 @@ export class WiringChecker {
     folderInterface: string,
     userFilesInterface: string,
     fileShareInterface: string,
+    childProcessesInterface: string,
     mountInterface: string,
     channelInterfaces: string[],
   ) {
@@ -33,17 +35,22 @@ export class WiringChecker {
     this.#folderInterface = folderInterface;
     this.#userFilesInterface = userFilesInterface;
     this.#fileShareInterface = fileShareInterface;
+    this.#childProcessesInterface = childProcessesInterface;
     this.#mountInterface = mountInterface;
     this.#channelInterfaces = channelInterfaces;
   }
 
-  /** Takes the file of every interface of the contract, because the app's own interfaces must have other names. */
-  check(entries: FoundClass[], classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>): string[] {
+  /**
+   * Takes the file of every interface of the contract, because the app's own interfaces must have other names, and the
+   * packages that the app depends on.
+   */
+  check(entries: FoundClass[], classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>, dependencies: string[]): string[] {
     const consumers = this.#extending(own, this.#consumerInterface);
     return [
       ...own.flatMap((found, index) => this.#checkName(found, own.slice(0, index), contract).map((problem) => `./${found.file}: ${problem}`)),
-      ...consumers.slice(1).map(({ name, file }) => `./${file}: ${name} extends ${this.#consumerInterface}, and so does ${consumers[0].name} in ./${consumers[0].file}; a package can only have one`),
+      ...[consumers, this.#extending(own, this.#childProcessesInterface)].flatMap((found) => this.#checkOnlyOne(found)),
       ...this.#checkFileShares(own),
+      ...this.#checkPrograms(own, dependencies),
       ...entries.flatMap((entry) => this.#checkParameters(entry, own, contract).map((problem) => `./${entry.file}: ${problem}`)),
       ...entries.flatMap((entry) => this.#checkChannel(entry, consumers)),
       ...this.#checkClasses(classes, own, contract),
@@ -53,6 +60,7 @@ export class WiringChecker {
   wire(entry: FoundClass, own: RootInterface[], contract: Map<string, string>): Wiring {
     const takes = entry.parameters.flatMap((parameter) => this.#resolve(parameter.type, own, contract) ?? []);
     const [consumer] = this.#extending(own, this.#consumerInterface);
+    const [childProcesses] = this.#extending(own, this.#childProcessesInterface);
     return {
       app: { name: entry.name, file: entry.file, takes },
       ...(entry.channel && { channel: entry.channel }),
@@ -61,6 +69,7 @@ export class WiringChecker {
       folders: this.#extending(own, this.#folderInterface).map(({ name, file }) => ({ name, file })),
       userFiles: this.#extending(own, this.#userFilesInterface).map(({ name, file }) => ({ name, file })),
       fileShares: this.#extending(own, this.#fileShareInterface).map(({ name, file }) => ({ name, file })),
+      ...(childProcesses && { childProcesses: { name: childProcesses.name, file: childProcesses.file, programs: childProcesses.programs } }),
     };
   }
 
@@ -68,11 +77,26 @@ export class WiringChecker {
     return own.filter(({ parent }) => parent === type);
   }
 
+  #checkOnlyOne([first, ...others]: RootInterface[]): string[] {
+    return others.map(({ name, file, parent }) => `./${file}: ${name} extends ${parent}, and so does ${first.name} in ./${first.file}; a package can only have one`);
+  }
+
   /** Files are only offered from the app's own folders, and only fetched to them. */
   #checkFileShares(own: RootInterface[]): string[] {
     if (this.#extending(own, this.#folderInterface).length > 0) return [];
     return this.#extending(own, this.#fileShareInterface).map(({ name, file }) =>
       `./${file}: ${name} extends ${this.#fileShareInterface}, so the package also needs an interface that extends ${this.#folderInterface}, for the files that it offers and fetches`);
+  }
+
+  /** A program is in a package that is installed with the app, or in a folder that the app has. */
+  #checkPrograms(own: RootInterface[], dependencies: string[]): string[] {
+    const folders = this.#extending(own, this.#folderInterface).map(({ name }) => name);
+    return own.flatMap(({ name, file, programs }) => programs.flatMap((program) => {
+      if ((program.from === 'package' ? dependencies : folders).includes(program.name)) return [];
+      const text = `./${file}: ${name} names "${program.from}:${program.name}/${program.path}"`;
+      if (program.from === 'package') return [`${text}, so ${program.name} must be in "dependencies" in package.json`];
+      return [`${text}, so the package also needs an interface ${program.name} that extends ${this.#folderInterface}`];
+    }));
   }
 
   /** An app that is on no channel never gets a message. */
@@ -93,7 +117,7 @@ export class WiringChecker {
 
   /** The interfaces that an app's own ones extend, and that only the root implements. */
   #parents(): string[] {
-    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface, this.#fileShareInterface];
+    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface, this.#fileShareInterface, this.#childProcessesInterface];
   }
 
   /** The name says what the constructor takes, and identifies a folder or files of the user. */

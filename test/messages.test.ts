@@ -162,7 +162,7 @@ test('rejects a consumer in an app that is on no channel', async (t) => {
 for (const [parameters, expected] of [
   ['notes: Notes, incoming: Incoming', /App must take Data in its constructor, because Data extends Folder/],
   ['notes: Notes, incoming: Incoming, a: Data, b: Data', /App takes Data more than once/],
-  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder, UserFiles or FileShare/],
+  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder, UserFiles, FileShare or ChildProcesses/],
   ["notes: StateProducer<'notes'>, incoming: Incoming, data: Data", /App cannot take "notes: StateProducer<'notes'>"/],
 ] as [string, RegExp][]) {
   test(`rejects the constructor parameters (${parameters})`, async (t) => {

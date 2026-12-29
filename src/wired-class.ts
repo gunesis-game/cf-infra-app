@@ -3,6 +3,6 @@ export interface WiredClass {
   readonly name: string;
   /** Relative to the package, such as "src/app.ts". The class is its only export. */
   readonly file: string;
-  /** What to pass to its constructor, in this order: "Mount", or the names of the interfaces in `producers`, `consumer`, `folders`, `userFiles` and `fileShares`. */
+  /** What to pass to its constructor, in this order: "Mount", or the names of the interfaces in `producers`, `consumer`, `folders`, `userFiles`, `fileShares` and `childProcesses`. */
   readonly takes: string[];
 }
