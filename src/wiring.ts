@@ -16,4 +16,6 @@ export interface Wiring {
   readonly folders: FoundInterface[];
   /** The text files of the user that the app needs. The name identifies each of them, also for later versions of the app. */
   readonly userFiles: FoundInterface[];
+  /** The interfaces with which the app offers and fetches files. An app that has one also has a folder. */
+  readonly fileShares: FoundInterface[];
 }

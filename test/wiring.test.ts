@@ -42,6 +42,7 @@ test('tells the root what to create, and which channels it sends to', async (t) 
     ],
     folders: [],
     userFiles: [],
+    fileShares: [],
   });
   assert.deepEqual(fixtures.manifest(dir).exports, { './bootstrap': './src/app.ts' });
 });
@@ -50,7 +51,7 @@ test('an app that takes nothing only has its Bootstrap', async (t) => {
   const fixtures = new Fixtures(t);
   const dir = fixtures.project();
   await fixtures.configure(dir);
-  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [] });
+  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [], fileShares: [] });
 });
 
 for (const [parameters, imports] of [

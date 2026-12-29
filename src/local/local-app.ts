@@ -21,12 +21,14 @@ export class LocalApp implements ChannelSubscriber {
   readonly #contexts: KnownContexts;
   readonly #parts: LocalParts;
   readonly #gracePeriod: number;
+  readonly #ended: AbortController;
   /** Requests and messages that are being handled, each with the stop of its instance if that is a fresh one. */
   readonly #pending = new Set<Promise<unknown>>();
   #instance: Bootstrap | undefined;
   #stopped: Promise<void> | undefined;
 
-  constructor(project: LoadedProject, address: string, create: () => Bootstrap, fresh: boolean, identity: Identity, contexts: KnownContexts, parts: LocalParts, gracePeriod: number) {
+  /** Aborts `ended` when the app has stopped, which ends the files that it offers. */
+  constructor(project: LoadedProject, address: string, create: () => Bootstrap, fresh: boolean, identity: Identity, contexts: KnownContexts, parts: LocalParts, gracePeriod: number, ended: AbortController) {
     this.name = project.name;
     this.path = project.path;
     this.address = address;
@@ -37,6 +39,7 @@ export class LocalApp implements ChannelSubscriber {
     this.#contexts = contexts;
     this.#parts = parts;
     this.#gracePeriod = gracePeriod;
+    this.#ended = ended;
   }
 
   /** Only there if the app is on a channel. */
@@ -89,6 +92,7 @@ export class LocalApp implements ChannelSubscriber {
     const stops = this.#instance === undefined ? [] : [this.#stop(this.#instance)];
     this.#instance = undefined;
     await this.#within(Promise.allSettled([...this.#pending, ...stops]), this.#gracePeriod);
+    this.#ended.abort();
   }
 
   async #call(context: Context, state: string | Uint8Array | undefined): Promise<Response> {

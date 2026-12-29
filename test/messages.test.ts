@@ -43,6 +43,7 @@ test('tells the root what an app sends, gets and keeps', async (t) => {
     consumer: { name: 'Incoming', file: 'src/incoming.ts' },
     folders: [{ name: 'Data', file: 'src/data.ts' }],
     userFiles: [],
+    fileShares: [],
   });
 });
 
@@ -97,6 +98,24 @@ for (const [source, parameters, expected] of [
   });
 }
 
+const share = "import type { FileShare } from '../config/file-share.ts';\nexport interface Files extends FileShare {}\n";
+const sharing = (parameters: string): string => app(parameters, 'Bootstrap').replace("import type { Notes } from './notes.ts'", "import type { Files } from './files.ts'");
+
+test('tells the root with which interfaces an app gives files', async (t) => {
+  const dir = project(t, { 'data.ts': data, 'files.ts': share }, sharing('data: Data, files: Files'));
+  await new Fixtures(t).configure(dir);
+  assert.deepEqual(check(dir), []);
+  const found = wiring(dir);
+  assert.deepEqual([found.app.takes, found.fileShares, found.userFiles], [['Data', 'Files'], [{ name: 'Files', file: 'src/files.ts' }], []]);
+});
+
+test('rejects an app that gives files and has no folder', async (t) => {
+  const dir = project(t, { 'files.ts': share }, sharing('files: Files'));
+  const expected = /\.\/src\/files\.ts: Files extends FileShare, so the package also needs an interface that extends Folder/;
+  await assert.rejects(new Fixtures(t).configure(dir), expected);
+  assert.throws(() => wiring(dir), expected);
+});
+
 test('the interfaces of the contract can be imported under another name', async (t) => {
   const renamed = Object.fromEntries(Object.entries(all).map(([name, text]) => [name, text
     .replace('{ Folder }', '{ Folder as F }').replace('extends Folder', 'extends F')
@@ -143,7 +162,7 @@ test('rejects a consumer in an app that is on no channel', async (t) => {
 for (const [parameters, expected] of [
   ['notes: Notes, incoming: Incoming', /App must take Data in its constructor, because Data extends Folder/],
   ['notes: Notes, incoming: Incoming, a: Data, b: Data', /App takes Data more than once/],
-  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder or UserFiles/],
+  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder, UserFiles or FileShare/],
   ["notes: StateProducer<'notes'>, incoming: Incoming, data: Data", /App cannot take "notes: StateProducer<'notes'>"/],
 ] as [string, RegExp][]) {
   test(`rejects the constructor parameters (${parameters})`, async (t) => {
@@ -156,5 +175,5 @@ test('other interfaces with these names, or a stand-in in a test, are the projec
   const own = "import type { Folder, StateConsumer } from './own.ts';\ninterface Mine extends Folder { x: 1 }\nclass Own implements StateConsumer, Mine {}\n";
   const dir = project(t, { 'mine.ts': own, 'fake.test.ts': `${imports}class Fake implements StateConsumer {}\n` }, fixtures.plugin);
   await fixtures.configure(dir);
-  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [] });
+  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [], fileShares: [] });
 });

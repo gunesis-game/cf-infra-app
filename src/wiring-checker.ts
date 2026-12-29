@@ -12,6 +12,7 @@ export class WiringChecker {
   readonly #consumerInterface: string;
   readonly #folderInterface: string;
   readonly #userFilesInterface: string;
+  readonly #fileShareInterface: string;
   readonly #mountInterface: string;
   readonly #channelInterfaces: string[];
 
@@ -22,6 +23,7 @@ export class WiringChecker {
     consumerInterface: string,
     folderInterface: string,
     userFilesInterface: string,
+    fileShareInterface: string,
     mountInterface: string,
     channelInterfaces: string[],
   ) {
@@ -30,6 +32,7 @@ export class WiringChecker {
     this.#consumerInterface = consumerInterface;
     this.#folderInterface = folderInterface;
     this.#userFilesInterface = userFilesInterface;
+    this.#fileShareInterface = fileShareInterface;
     this.#mountInterface = mountInterface;
     this.#channelInterfaces = channelInterfaces;
   }
@@ -40,6 +43,7 @@ export class WiringChecker {
     return [
       ...own.flatMap((found, index) => this.#checkName(found, own.slice(0, index), contract).map((problem) => `./${found.file}: ${problem}`)),
       ...consumers.slice(1).map(({ name, file }) => `./${file}: ${name} extends ${this.#consumerInterface}, and so does ${consumers[0].name} in ./${consumers[0].file}; a package can only have one`),
+      ...this.#checkFileShares(own),
       ...entries.flatMap((entry) => this.#checkParameters(entry, own, contract).map((problem) => `./${entry.file}: ${problem}`)),
       ...entries.flatMap((entry) => this.#checkChannel(entry, consumers)),
       ...this.#checkClasses(classes, own, contract),
@@ -56,11 +60,19 @@ export class WiringChecker {
       ...(consumer && { consumer: { name: consumer.name, file: consumer.file } }),
       folders: this.#extending(own, this.#folderInterface).map(({ name, file }) => ({ name, file })),
       userFiles: this.#extending(own, this.#userFilesInterface).map(({ name, file }) => ({ name, file })),
+      fileShares: this.#extending(own, this.#fileShareInterface).map(({ name, file }) => ({ name, file })),
     };
   }
 
   #extending(own: RootInterface[], type: string): RootInterface[] {
     return own.filter(({ parent }) => parent === type);
+  }
+
+  /** Files are only offered from the app's own folders, and only fetched to them. */
+  #checkFileShares(own: RootInterface[]): string[] {
+    if (this.#extending(own, this.#folderInterface).length > 0) return [];
+    return this.#extending(own, this.#fileShareInterface).map(({ name, file }) =>
+      `./${file}: ${name} extends ${this.#fileShareInterface}, so the package also needs an interface that extends ${this.#folderInterface}, for the files that it offers and fetches`);
   }
 
   /** An app that is on no channel never gets a message. */
@@ -81,7 +93,7 @@ export class WiringChecker {
 
   /** The interfaces that an app's own ones extend, and that only the root implements. */
   #parents(): string[] {
-    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface];
+    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface, this.#fileShareInterface];
   }
 
   /** The name says what the constructor takes, and identifies a folder or files of the user. */

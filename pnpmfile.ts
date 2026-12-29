@@ -16,12 +16,14 @@ import { HeritageReader } from './src/heritage-reader.ts';
 import { ImplementationFinder } from './src/implementation-finder.ts';
 import { ImportReader } from './src/import-reader.ts';
 import { InterfaceReader } from './src/interface-reader.ts';
+import { FileCopier } from './src/local/file-copier.ts';
 import { HttpBridge } from './src/local/http-bridge.ts';
 import { KnownContexts } from './src/local/known-contexts.ts';
 import { LocalArguments } from './src/local/local-arguments.ts';
 import { LocalChannels } from './src/local/local-channels.ts';
 import { LocalCommand } from './src/local/local-command.ts';
 import { LocalFolders } from './src/local/local-folders.ts';
+import { LocalOffers } from './src/local/local-offers.ts';
 import { LocalParts } from './src/local/local-parts.ts';
 import { LocalRoot } from './src/local/local-root.ts';
 import type { LocalRootSettings } from './src/local/local-root-settings.ts';
@@ -55,6 +57,7 @@ const producerInterface = 'StateProducer';
 const consumerInterface = 'StateConsumer';
 const folderInterface = 'Folder';
 const userFilesInterface = 'UserFiles';
+const fileShareInterface = 'FileShare';
 const mountInterface = 'Mount';
 
 const files = new TextFiles();
@@ -68,8 +71,8 @@ const finder = new ImplementationFinder(
   files,
   new InterfaceReader(masker),
   new EntryChecker(files, masker, imports, new ConstructorReader(masker), heritage, channelNames, contractDir, channels),
-  new RootInterfaceReader(files, masker, imports, heritage, channelNames, producerInterface, [producerInterface, consumerInterface, folderInterface, userFilesInterface]),
-  new WiringChecker(contractDir, producerInterface, consumerInterface, folderInterface, userFilesInterface, mountInterface, [...channels.keys()]),
+  new RootInterfaceReader(files, masker, imports, heritage, channelNames, producerInterface, [producerInterface, consumerInterface, folderInterface, userFilesInterface, fileShareInterface]),
+  new WiringChecker(contractDir, producerInterface, consumerInterface, folderInterface, userFilesInterface, fileShareInterface, mountInterface, [...channels.keys()]),
   contractDir,
   sourceDir,
   entryInterface,
@@ -99,8 +102,8 @@ export const check = (dir: string): string[] => checker.check(dir);
 
 /**
  * For the root: returns the class of the published package that it has to create, what its constructor takes, the
- * channel that the app is on, the channels that it sends state to, how it gets what is sent to its own, and the folders
- * and files of the user that it needs. It reads the source without running it, and throws an error if it finds problems.
+ * channel that the app is on, the channels that it sends state to, how it gets what is sent to its own, and the folders,
+ * files of the user and file shares that it needs. It reads the source without running it, and throws an error if it finds problems.
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 
@@ -111,7 +114,7 @@ export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.
 export const serve = async (settings: LocalRootSettings): Promise<LocalRoot> => {
   const channels = new LocalChannels();
   const folders = new LocalFolders(settings.dataDir);
-  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, console, settings.freshInstances, settings.gracePeriod);
+  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, new LocalOffers(), new FileCopier(1024 * 1024, 50), console, settings.freshInstances, settings.gracePeriod);
   const loader = new ProjectLoader(checker, finder, contractFiles, manifest);
   const root = new LocalRoot(settings, loader, parts, channels, folders, new HttpBridge(), createServer(), console);
   await root.start();
