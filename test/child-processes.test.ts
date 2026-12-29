@@ -116,6 +116,8 @@ test('follows links to packages, and only ignores case where the system does', (
   const place = { dir: join(dir, 'link'), path: 'A.exe' };
   assert.ok(new ProgramList([place], true).has(join(dir, 'store/a.exe')));
   assert.ok(!new ProgramList([place], false).has(join(dir, 'store/a.exe')));
+  // A program that is gone already.
+  assert.ok(new ProgramList([{ dir: join(dir, 'store'), path: 'x/b.exe' }], false).has(join(dir, 'link/x/b.exe')));
 });
 
 test('says once that it cannot watch, and goes on', async () => {

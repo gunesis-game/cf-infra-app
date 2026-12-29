@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { ProgramPlace } from './program-place.ts';
 
 /** The programs that apps named. It compares full paths, because any program can have the name of another one. */
@@ -33,12 +33,16 @@ export class ProgramList {
     return new RegExp(`^${pattern}$`, this.#ignoreCase ? 'isu' : 'su').test(found);
   }
 
-  /** Packages are reached through links. A program can be gone by the time that this looks. */
+  /**
+   * Packages are reached through links, and Windows can have a short name for a folder. A program can be gone by the
+   * time that this looks, and then its folder still says where it was.
+   */
   #real(path: string): string {
     try {
       return realpathSync.native(path);
     } catch {
-      return path;
+      const parent = dirname(path);
+      return parent === path ? path : join(this.#real(parent), basename(path));
     }
   }
 }
