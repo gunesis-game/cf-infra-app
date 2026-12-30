@@ -30,6 +30,9 @@
   create the classes and connect them; all logic belongs in `src/`.
 - **Interfaces for remote projects live in `src/contract/`**, one per file. They are written
   to `config/` in the remote project.
+- **`src/testing/` is for testing only.** It is not part of the contract. The names of its files start with `test-` and
+  those of its classes with `Test`, their comments start with "For testing only.", and their messages with
+  `cf-infra-app test root`. Of the rest of the package, only `pnpmfile.ts` uses it.
 - **No exported type aliases.** Write the type where it is used, or make it an interface.
 - **Callbacks are allowed** in test files, where `node:test` needs them, and as small inline
   callbacks inside methods, such as `.map(...)`.

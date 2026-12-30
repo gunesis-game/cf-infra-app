@@ -28,6 +28,19 @@ for (const name of files.listAll(join(root, 'src')).filter((file) => file.endsWi
   });
 }
 
+for (const name of files.listAll(join(root, 'src')).filter((file) => file.endsWith('.ts'))) {
+  const source = files.read(join(root, 'src', name));
+  if (name.startsWith('testing/')) {
+    test(`src/${name} says that it is for testing`, () => {
+      assert.match(basename(name), /^test-/, 'its file does');
+      assert.match(source, /^\/\*\*\r?\n \* For testing only\.\r?\n(?: \*.*\n)+export (?:class|interface) Test[A-Z]/m, 'its comment and its class do');
+      assert.doesNotMatch(source, /cf-infra-app(?! test root)[\]:]/, 'its messages do');
+    });
+  } else {
+    test(`src/${name} does not use what is for testing`, () => assert.doesNotMatch(source, /from '[^']*\/testing\//));
+  }
+}
+
 for (const name of ['pnpmfile.ts', 'release.ts']) {
   test(`${name} only connects classes`, () => {
     assert.doesNotMatch(masker.maskLiterals(files.read(join(root, name))), /\b(?:function|class|if|for|while)\b/);

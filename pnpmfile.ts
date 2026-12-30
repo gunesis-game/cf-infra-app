@@ -17,21 +17,21 @@ import { HeritageReader } from './src/heritage-reader.ts';
 import { ImplementationFinder } from './src/implementation-finder.ts';
 import { ImportReader } from './src/import-reader.ts';
 import { InterfaceReader } from './src/interface-reader.ts';
-import { FileCopier } from './src/local/file-copier.ts';
-import { HttpBridge } from './src/local/http-bridge.ts';
-import { KnownContexts } from './src/local/known-contexts.ts';
-import { LocalArguments } from './src/local/local-arguments.ts';
-import { LocalChannels } from './src/local/local-channels.ts';
-import { LocalCommand } from './src/local/local-command.ts';
-import { LocalFolders } from './src/local/local-folders.ts';
-import { LocalParts } from './src/local/local-parts.ts';
-import { LocalPrograms } from './src/local/local-programs.ts';
-import { LocalRoot } from './src/local/local-root.ts';
-import type { LocalRootSettings } from './src/local/local-root-settings.ts';
-import { ProgramList } from './src/local/program-list.ts';
-import { ProgramWatcher } from './src/local/program-watcher.ts';
-import { ProjectLoader } from './src/local/project-loader.ts';
-import { Turns } from './src/local/turns.ts';
+import { TestFileCopier } from './src/testing/test-file-copier.ts';
+import { TestHttpBridge } from './src/testing/test-http-bridge.ts';
+import { TestKnownContexts } from './src/testing/test-known-contexts.ts';
+import { TestArguments } from './src/testing/test-arguments.ts';
+import { TestChannels } from './src/testing/test-channels.ts';
+import { TestCommand } from './src/testing/test-command.ts';
+import { TestFolders } from './src/testing/test-folders.ts';
+import { TestParts } from './src/testing/test-parts.ts';
+import { TestPrograms } from './src/testing/test-programs.ts';
+import { TestRoot } from './src/testing/test-root.ts';
+import type { TestRootSettings } from './src/testing/test-root-settings.ts';
+import { TestProgramList } from './src/testing/test-program-list.ts';
+import { TestProgramWatcher } from './src/testing/test-program-watcher.ts';
+import { TestProjectLoader } from './src/testing/test-project-loader.ts';
+import { TestTurns } from './src/testing/test-turns.ts';
 import { MountChecker } from './src/mount-checker.ts';
 import { NpmrcSettings } from './src/npmrc-settings.ts';
 import { OverrideChecker } from './src/override-checker.ts';
@@ -115,20 +115,20 @@ export const check = (dir: string): string[] => checker.check(dir);
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 
 /**
- * For developers: runs configured projects from their working trees on localhost, under the rules of the real root,
+ * For testing only, by authors: runs configured projects from their working trees on localhost, under the rules of the real root,
  * so that an app can be tried before it is published. It refuses a project that check() has problems with.
  */
-export const serve = async (settings: LocalRootSettings): Promise<LocalRoot> => {
-  const channels = new LocalChannels();
-  const folders = new LocalFolders(settings.dataDir);
-  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, new FileCopier(1024 * 1024, 50), new Turns(), console, settings.freshInstances, settings.gracePeriod);
-  const loader = new ProjectLoader(checker, finder, contractFiles, manifest);
+export const startTestRoot = async (settings: TestRootSettings): Promise<TestRoot> => {
+  const testChannels = new TestChannels();
+  const testFolders = new TestFolders(settings.dataDir);
+  const testParts = new TestParts(settings.identity, testChannels, new TestKnownContexts(), testFolders, new TestFileCopier(1024 * 1024, 50), new TestTurns(), console, settings.freshInstances, settings.gracePeriod);
+  const testLoader = new TestProjectLoader(checker, finder, contractFiles, manifest);
   const windows = process.platform === 'win32';
-  const system = new ProgramList([{ dir: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'), path: 'conhost.exe' }], windows);
-  const programs = new LocalPrograms(folders, new ProgramWatcher(console, process.platform, process.pid, system), windows);
-  const root = new LocalRoot(settings, loader, parts, channels, folders, programs, new HttpBridge(), createServer(), console);
-  await root.start();
-  return root;
+  const system = new TestProgramList([{ dir: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'), path: 'conhost.exe' }], windows);
+  const testPrograms = new TestPrograms(testFolders, new TestProgramWatcher(console, process.platform, process.pid, system), windows);
+  const testRoot = new TestRoot(settings, testLoader, testParts, testChannels, testFolders, testPrograms, new TestHttpBridge(), createServer(), console);
+  await testRoot.start();
+  return testRoot;
 };
 
 export const hooks = {
@@ -136,20 +136,20 @@ export const hooks = {
 };
 
 /**
- * Run as a command: node pnpmfile.mjs [project folders] [--port 8787] [--user u] [--email e] [--data dir] [--clear] [--fresh] [--grace ms]
+ * For testing only. Run as a command: node pnpmfile.mjs [project folders] [--port 8787] [--user u] [--email e] [--data dir] [--clear] [--fresh] [--grace ms]
  * SIGINT and SIGTERM, which `node --watch` sends to restart, close the root, so that the apps get beforeStop().
  */
-await new LocalCommand(
-  new LocalArguments({
+await new TestCommand(
+  new TestArguments({
     projects: [process.cwd()],
     port: 8787,
-    identity: { user: 'local-user', email: 'local-user@localhost' },
-    dataDir: join(homedir(), '.cf-infra-local'),
+    identity: { user: 'test-user', email: 'test-user@localhost' },
+    dataDir: join(homedir(), '.cf-infra-test'),
     clear: false,
     freshInstances: false,
     gracePeriod: 10_000,
   }),
-  serve,
+  startTestRoot,
   console,
   process,
   ['SIGINT', 'SIGTERM'],

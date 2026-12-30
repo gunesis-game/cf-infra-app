@@ -3,9 +3,9 @@ import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { check, serve, wiring } from '../pnpmfile.ts';
-import { ProgramList } from '../src/local/program-list.ts';
-import { ProgramWatcher } from '../src/local/program-watcher.ts';
+import { check, startTestRoot, wiring } from '../pnpmfile.ts';
+import { TestProgramList } from '../src/testing/test-program-list.ts';
+import { TestProgramWatcher } from '../src/testing/test-program-watcher.ts';
 import { Fixtures } from './fixtures.ts';
 
 const windows = process.platform === 'win32';
@@ -102,7 +102,7 @@ for (const [path, yes, no] of [
   test(`"${path}" names the right programs`, (t) => {
     const dir = join(new Fixtures(t).temporaryDir(), 'place');
     mkdirSync(dir);
-    const list = new ProgramList([{ dir, path }], false);
+    const list = new TestProgramList([{ dir, path }], false);
     for (const name of yes) assert.ok(list.has(join(dir, name)), name);
     for (const name of no) assert.ok(!list.has(join(dir, name)), name);
   });
@@ -114,17 +114,17 @@ test('follows links to packages, and only ignores case where the system does', (
   writeFileSync(join(dir, 'store/a.exe'), '');
   symlinkSync(join(dir, 'store'), join(dir, 'link'), 'junction');
   const place = { dir: join(dir, 'link'), path: 'A.exe' };
-  assert.ok(new ProgramList([place], true).has(join(dir, 'store/a.exe')));
-  assert.ok(!new ProgramList([place], false).has(join(dir, 'store/a.exe')));
+  assert.ok(new TestProgramList([place], true).has(join(dir, 'store/a.exe')));
+  assert.ok(!new TestProgramList([place], false).has(join(dir, 'store/a.exe')));
   // A program that is gone already.
-  assert.ok(new ProgramList([{ dir: join(dir, 'store'), path: 'x/b.exe' }], false).has(join(dir, 'link/x/b.exe')));
+  assert.ok(new TestProgramList([{ dir: join(dir, 'store'), path: 'x/b.exe' }], false).has(join(dir, 'link/x/b.exe')));
 });
 
 test('says once that it cannot watch, and goes on', async () => {
   const warnings: string[] = [];
   const quiet = { warn: (text: string) => warnings.push(text) } as unknown as Console;
-  const none = new ProgramList([], false);
-  const watchers = [new ProgramWatcher(quiet, 'linux', process.pid, none), new ProgramWatcher(quiet, 'win32', 0, none)];
+  const none = new TestProgramList([], false);
+  const watchers = [new TestProgramWatcher(quiet, 'linux', process.pid, none), new TestProgramWatcher(quiet, 'win32', 0, none)];
   for (const watcher of watchers) {
     await watcher.start(none);
     await watcher.stop();
@@ -157,7 +157,7 @@ test('warns about programs that no app names, also when another program starts t
   symlinkSync(store, join(dir, 'node_modules/tool'), 'junction');
   const other = copy('where.exe', join(dir, 'other/bin/where.exe'));
   const warn = t.mock.method(console, 'warn', () => undefined);
-  const root = await serve({ projects: [dir], port: 0, identity: { user: 'u', email: 'u@example.test' }, dataDir: join(dir, 'data'), clear: false, freshInstances: true });
+  const root = await startTestRoot({ projects: [dir], port: 0, identity: { user: 'u', email: 'u@example.test' }, dataDir: join(dir, 'data'), clear: false, freshInstances: true });
   t.after(() => root.close());
   const start = async (program: string, ...args: string[]) => (await fetch(new URL('/demo/', root.origin), { method: 'POST', body: JSON.stringify({ program, args }) })).json() as Promise<{ status: number; stdout: string; frozen: boolean }>;
 

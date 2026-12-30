@@ -337,9 +337,9 @@ The root decides which module formats it accepts, in the project and in its depe
 
 Commit everything the plugin writes, including `config/cf-infra.json`. A later version uses that file to clean up what it no longer needs.
 
-## Run it locally
+## Test it locally
 
-To try an app before it is published, run it with the local root of this package, from the project's folder:
+To test an app before it is published, run it with the test root of this package, from the project's folder. It is only for testing, and stands in for the real root: it is not part of the contract, and no published app runs on it. All of it is in `src/testing/`.
 
 ```sh
 node node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs
@@ -349,10 +349,10 @@ It reads the working tree, not a published package, and runs it under the rules 
 
 - It serves the app at `http://localhost:8787`, below the path in `pathUrl`. `mount.pathUrl` and `request.url` have that host.
 - Every request and message has the same test user, without sign-in. It is also the user of every message that an app sends.
-- A folder is a real one, in `~/.cf-infra-local/<package>/<interface>`. It is kept between runs.
+- A folder is a real one, in `~/.cf-infra-test/<package>/<interface>`. It is kept between runs.
 - On Windows, it warns once about each program that runs because of an app that asks for [child processes](#child-processes) and that no app names, with its full path, also when another program started it. It ends none, and does not wait for the ones that are working when it closes. All apps run in one process, so it compares with the lists of all of them. Elsewhere it cannot watch, and says so at the start. It only watches if one of the apps asks: an app that does not ask can start programs here, but not on the real root.
-- Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, and have no limit of their own, so the reason `'full'` means that the disk is full. The cause of an error with that reason, and of an unexpected one, goes to the console.
-- Shared files are in `~/.cf-infra-local/.shared-files/`, one folder per channel and interface name, for the apps of the same local root and for every `--user`. Stop it and start it with another `--user` to try the files of somebody else. Two local roots that run at the same time must not have the same data folder.
+- Files of the user are kept for the test user, in `~/.cf-infra-test/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, and have no limit of their own, so the reason `'full'` means that the disk is full. The cause of an error with that reason, and of an unexpected one, goes to the console.
+- Shared files are in `~/.cf-infra-test/.shared-files/`, one folder per channel and interface name, for the apps of the same test root and for every `--user`. Stop it and start it with another `--user` to try the files of somebody else. Two test roots that run at the same time must not have the same data folder.
 - To run several projects together, on their channels, give their folders. The first one that subscribes to a hub gets it, and a project that is refused by its channel still answers its own pages.
 - A program that is not an app sends a message with `POST /.cf-infra/channels/<channel>`, and gets the answer. Text arrives as text for a `Content-Type` of `text/*`, JSON or with a `charset`, and as bytes otherwise. The header `cf-infra-delivery` is `answered`, `nobody` (404) when nobody is subscribed, or `no-answer` (502) when no subscriber answered. Requests to that path never reach an app.
 - The logger writes to the console, after the name of the package.
@@ -364,19 +364,19 @@ It reads the working tree, not a published package, and runs it under the rules 
 |---|---|
 | `<folder> ...` | The projects to run. The current folder by default |
 | `--port <n>` | `8787` by default. `0` chooses a free one |
-| `--user <id>`, `--email <address>` | The test user, `local-user` and `local-user@localhost` by default |
+| `--user <id>`, `--email <address>` | The test user, `test-user` and `test-user@localhost` by default |
 | `--data <folder>` | Where the folders, the files of the users and the shared files are |
 | `--clear` | Empties the folders of these projects, and removes the files of every user of them and their shared files, first. Other apps on the channel lose those too |
 | `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders or child processes still has one |
 | `--grace <ms>` | How long an instance has for `beforeStop`, and how long `close()` waits at most. `10000` by default |
 
-A test can start it too, with `serve` from the same file. It returns the root, with `origin`, `send(channel, state)` to send as a program that is not an app, and `close()`:
+A test can start it too, with `startTestRoot` from the same file. It returns the root, with `origin`, `send(channel, state)` to send as a program that is not an app, and `close()`:
 
 ```ts
 // test/app.test.ts
-import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
+import { startTestRoot } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 
-const root = await serve({
+const root = await startTestRoot({
   projects: ['.'],
   port: 0,
   identity: { user: 'u1', email: 'u1@example.test' },

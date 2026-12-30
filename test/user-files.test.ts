@@ -5,18 +5,18 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { serve } from '../pnpmfile.ts';
+import { startTestRoot } from '../pnpmfile.ts';
 import type { StopContext } from '../src/contract/stop-context.ts';
-import { FileCopier } from '../src/local/file-copier.ts';
-import { FileFailures } from '../src/local/file-failures.ts';
-import { FileRules } from '../src/local/file-rules.ts';
-import { FolderCopies } from '../src/local/folder-copies.ts';
-import { FolderPaths } from '../src/local/folder-paths.ts';
-import { KnownContexts } from '../src/local/known-contexts.ts';
-import { LocalSharedUserFiles } from '../src/local/local-shared-user-files.ts';
-import { LocalUserFiles } from '../src/local/local-user-files.ts';
-import { SharedStore } from '../src/local/shared-store.ts';
-import { Turns } from '../src/local/turns.ts';
+import { TestFileCopier } from '../src/testing/test-file-copier.ts';
+import { TestFileFailures } from '../src/testing/test-file-failures.ts';
+import { TestFileRules } from '../src/testing/test-file-rules.ts';
+import { TestFolderCopies } from '../src/testing/test-folder-copies.ts';
+import { TestFolderPaths } from '../src/testing/test-folder-paths.ts';
+import { TestKnownContexts } from '../src/testing/test-known-contexts.ts';
+import { TestSharedUserFiles } from '../src/testing/test-shared-user-files.ts';
+import { TestUserFiles } from '../src/testing/test-user-files.ts';
+import { TestSharedStore } from '../src/testing/test-shared-store.ts';
+import { TestTurns } from '../src/testing/test-turns.ts';
 import { Fixtures } from './fixtures.ts';
 
 const identity = { user: 'u1', email: 'u1@example.test' };
@@ -25,24 +25,24 @@ const other = { user: 'u2', email: 'u2@example.test' };
 /** Files of one user, and shared files as two users have them, of an app with one folder. */
 class Setup {
   readonly context = { identity } as unknown as StopContext;
-  readonly contexts = new KnownContexts();
+  readonly contexts = new TestKnownContexts();
   readonly stopped = new AbortController();
   readonly dir: string;
-  readonly mine: LocalUserFiles;
-  readonly shared: LocalSharedUserFiles;
-  readonly theirs: LocalSharedUserFiles;
+  readonly mine: TestUserFiles;
+  readonly shared: TestSharedUserFiles;
+  readonly theirs: TestSharedUserFiles;
 
-  constructor(t: TestContext, copier: FileCopier = new FileCopier(4, 50)) {
+  constructor(t: TestContext, copier: TestFileCopier = new TestFileCopier(4, 50)) {
     this.dir = new Fixtures(t).temporaryDir();
     for (const name of ['folder', 'incoming', 'outside']) mkdirSync(join(this.dir, name));
     this.contexts.add(this.context, undefined);
-    const copies = new FolderCopies(new FolderPaths([this.path('folder')]), this.path('incoming'), copier, this.stopped.signal);
-    const failures = new FileFailures({ error: () => undefined } as unknown as Console);
-    const turns = new Turns();
-    const store = new SharedStore(this.path('shared'), turns);
-    this.mine = new LocalUserFiles(this.path('mine'), copies, new FileRules(), this.contexts, failures, turns);
-    this.shared = new LocalSharedUserFiles(store, identity, copies, new FileRules(), this.contexts, failures);
-    this.theirs = new LocalSharedUserFiles(store, other, copies, new FileRules(), this.contexts, failures);
+    const copies = new TestFolderCopies(new TestFolderPaths([this.path('folder')]), this.path('incoming'), copier, this.stopped.signal);
+    const failures = new TestFileFailures({ error: () => undefined } as unknown as Console);
+    const turns = new TestTurns();
+    const store = new TestSharedStore(this.path('shared'), turns);
+    this.mine = new TestUserFiles(this.path('mine'), copies, new TestFileRules(), this.contexts, failures, turns);
+    this.shared = new TestSharedUserFiles(store, identity, copies, new TestFileRules(), this.contexts, failures);
+    this.theirs = new TestSharedUserFiles(store, other, copies, new TestFileRules(), this.contexts, failures);
   }
 
   path(...names: string[]): string {
@@ -85,7 +85,7 @@ for (const kind of ['mine', 'shared'] as const) {
 
   test(`${kind}: text and copies are for the same files, and folders are only part of a path`, async (t) => {
     // Large steps, for the large file.
-    const setup = new Setup(t, new FileCopier(1024 * 1024, 50));
+    const setup = new Setup(t, new TestFileCopier(1024 * 1024, 50));
     const { context } = setup;
     const files = setup[kind];
     const text = '\uFEFF# Notes\r\né\u{1F600}\n';
@@ -162,7 +162,7 @@ for (const kind of ['mine', 'shared'] as const) {
   for (const code of ['ENOSPC', 'EDQUOT']) {
     test(`${kind}: ${code} means that there is no space`, async (t) => {
       const fail = async () => { throw Object.assign(new Error('no space'), { code }); };
-      const setup = new Setup(t, { copy: fail, copyFrom: fail } as unknown as FileCopier);
+      const setup = new Setup(t, { copy: fail, copyFrom: fail } as unknown as TestFileCopier);
       const files = setup[kind];
       await files.write(setup.context, 'a', 'x');
       await assert.rejects(files.save(setup.context, 'b', setup.file('x')), { reason: 'full' });
@@ -333,7 +333,7 @@ test('apps of one root have files together if their channel and the name of the 
   mkdirSync(left, { recursive: true });
   writeFileSync(join(left, 'part'), 'x');
   const start = async (user: string, clear = false) => {
-    const root = await serve({ projects: dirs, port: 0, identity: { user, email: `${user}@example.test` }, dataDir, clear, freshInstances: true });
+    const root = await startTestRoot({ projects: dirs, port: 0, identity: { user, email: `${user}@example.test` }, dataDir, clear, freshInstances: true });
     t.after(() => root.close());
     return { root, get: async (path: string): Promise<any> => (await fetch(`${root.origin}${path}`)).json() };
   };
