@@ -15,10 +15,13 @@ export interface Wiring {
   readonly consumer?: FoundInterface;
   /** The folders that the app needs. The name identifies each of them, also for later versions of the app. */
   readonly folders: FoundInterface[];
-  /** The text files of the user that the app needs. The name identifies each of them, also for later versions of the app. */
+  /** The files of the user that the app needs. The name identifies each of them, also for later versions of the app. */
   readonly userFiles: FoundInterface[];
-  /** The interfaces with which the app offers and fetches files. An app that has one also has a folder. */
-  readonly fileShares: FoundInterface[];
+  /**
+   * The files that the app has together with everyone on `channel`, which is always there if there are any. That name and
+   * this one identify each of them, for every package.
+   */
+  readonly sharedUserFiles: FoundInterface[];
   /** The programs that may run because of the app. Not there if the app may not start any. */
   readonly childProcesses?: FoundChildProcesses;
 }

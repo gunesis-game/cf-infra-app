@@ -2,19 +2,23 @@ import type { Identity } from '../contract/identity.ts';
 import type { Logger } from '../contract/logger.ts';
 import { ConsoleLogger } from './console-logger.ts';
 import type { FileCopier } from './file-copier.ts';
+import { FileFailures } from './file-failures.ts';
+import { FileRules } from './file-rules.ts';
+import { FolderCopies } from './folder-copies.ts';
 import { FolderPaths } from './folder-paths.ts';
 import type { KnownContexts } from './known-contexts.ts';
 import type { LoadedProject } from './loaded-project.ts';
 import { LocalApp } from './local-app.ts';
 import type { LocalChannels } from './local-channels.ts';
 import { LocalConsumer } from './local-consumer.ts';
-import { LocalFileShare } from './local-file-share.ts';
 import type { LocalFolders } from './local-folders.ts';
 import { LocalMount } from './local-mount.ts';
-import type { LocalOffers } from './local-offers.ts';
 import { LocalProducer } from './local-producer.ts';
+import { LocalSharedUserFiles } from './local-shared-user-files.ts';
 import { LocalUserFiles } from './local-user-files.ts';
 import { MemoryQueue } from './memory-queue.ts';
+import { SharedStore } from './shared-store.ts';
+import type { Turns } from './turns.ts';
 
 /** Creates the objects that the local root gives an app: what its constructor takes, and a logger for each request. */
 export class LocalParts {
@@ -22,8 +26,8 @@ export class LocalParts {
   readonly #channels: LocalChannels;
   readonly #contexts: KnownContexts;
   readonly #folders: LocalFolders;
-  readonly #offers: LocalOffers;
   readonly #copier: FileCopier;
+  readonly #turns: Turns;
   readonly #console: Console;
   readonly #freshInstances: boolean;
   readonly #gracePeriod: number;
@@ -32,13 +36,13 @@ export class LocalParts {
   readonly #messageLimit = 50;
   readonly #lengthLimit = 2000;
 
-  constructor(identity: Identity, channels: LocalChannels, contexts: KnownContexts, folders: LocalFolders, offers: LocalOffers, copier: FileCopier, console: Console, freshInstances: boolean, gracePeriod: number | undefined) {
+  constructor(identity: Identity, channels: LocalChannels, contexts: KnownContexts, folders: LocalFolders, copier: FileCopier, turns: Turns, console: Console, freshInstances: boolean, gracePeriod: number | undefined) {
     this.#identity = identity;
     this.#channels = channels;
     this.#contexts = contexts;
     this.#folders = folders;
-    this.#offers = offers;
     this.#copier = copier;
+    this.#turns = turns;
     this.#console = console;
     this.#freshInstances = freshInstances;
     this.#gracePeriod = gracePeriod ?? this.#defaultGracePeriod;
@@ -60,19 +64,28 @@ export class LocalParts {
   }
 
   /** The contract makes sure that no two of these have the same name. */
-  #value({ name: packageName, wiring }: LoadedProject, address: string, name: string, stopped: AbortSignal): unknown {
+  #value(project: LoadedProject, address: string, name: string, stopped: AbortSignal): unknown {
+    const { name: packageName, wiring } = project;
     if (name === 'Mount') return new LocalMount(address);
     if (name === wiring.consumer?.name) return new LocalConsumer(this.#contexts);
     const producer = wiring.producers.find((one) => one.name === name);
     if (producer) return new LocalProducer(producer.channel, packageName, this.#identity, this.#channels, this.#contexts);
     // The user where the app runs, as for a producer, and never the sender of a message.
-    if (wiring.userFiles.some((one) => one.name === name)) return new LocalUserFiles(this.#folders.userFiles(packageName, name, this.#identity.user), this.#contexts, this.#console);
-    if (wiring.fileShares.some((one) => one.name === name)) {
-      const paths = new FolderPaths(wiring.folders.map((folder) => this.#folders.path(packageName, folder.name)));
-      return new LocalFileShare(paths, this.#folders.incoming(packageName), this.#offers, this.#copier, this.#contexts, stopped, this.#console);
+    if (wiring.userFiles.some((one) => one.name === name)) {
+      const dir = this.#folders.userFiles(packageName, name, this.#identity.user);
+      return new LocalUserFiles(dir, this.#copies(project, stopped), new FileRules(), this.#contexts, new FileFailures(this.#console), this.#turns);
+    }
+    if (wiring.channel && wiring.sharedUserFiles.some((one) => one.name === name)) {
+      const store = new SharedStore(this.#folders.sharedFiles(wiring.channel.name, name), this.#turns);
+      return new LocalSharedUserFiles(store, this.#identity, this.#copies(project, stopped), new FileRules(), this.#contexts, new FileFailures(this.#console));
     }
     // The app starts the programs itself.
     if (name === wiring.childProcesses?.name) return Object.freeze({});
     return Object.freeze({ path: this.#folders.path(packageName, name) });
+  }
+
+  #copies({ name, wiring }: LoadedProject, stopped: AbortSignal): FolderCopies {
+    const paths = new FolderPaths(wiring.folders.map((folder) => this.#folders.path(name, folder.name)));
+    return new FolderCopies(paths, this.#folders.incoming(name), this.#copier, stopped);
   }
 }

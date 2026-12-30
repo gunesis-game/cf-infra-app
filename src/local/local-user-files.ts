@@ -1,109 +1,166 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import type { Dirent } from 'node:fs';
+import { mkdir, open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { Context } from '../contract/context.ts';
 import type { StopContext } from '../contract/stop-context.ts';
+import type { UserFile } from '../contract/user-file.ts';
 import type { UserFiles } from '../contract/user-files.ts';
+import type { FileFailures } from './file-failures.ts';
+import type { FileRules } from './file-rules.ts';
+import type { FolderCopies } from './folder-copies.ts';
 import type { KnownContexts } from './known-contexts.ts';
-import { LocalUserFilesError } from './local-user-files-error.ts';
+import type { Turns } from './turns.ts';
 
 /**
- * The text files of one interface of an app, for the user of the local root, in a folder of their own. Each file gets
- * a prefix, so that no name of the contract is one that the system reserves, such as "con" on Windows.
+ * The files of one interface of an app, for the user of the local root, in a folder of their own. Each part of a path
+ * gets a prefix, so that none is a name that the system reserves, such as "con" on Windows, and a file can have the
+ * name of a folder.
  */
 export class LocalUserFiles implements UserFiles {
   readonly #dir: string;
+  readonly #copies: FolderCopies;
+  readonly #rules: FileRules;
   readonly #contexts: KnownContexts;
-  readonly #console: Console;
-  readonly #prefix = 'file-';
+  readonly #failures: FileFailures;
+  /** Windows cannot replace a file that is open, so a file is not read and replaced at the same time. */
+  readonly #turns: Turns;
+  readonly #filePrefix = 'file-';
+  readonly #folderPrefix = 'folder-';
   readonly #temporary = '.writing-';
-  readonly #maxLength = 32;
-  readonly #maxBytes = 10_000_000;
-  readonly #pattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+)?$/;
-  /** The disk or the quota of the developer is full, the only limit that the local root has. */
-  readonly #fullCodes = ['ENOSPC', 'EDQUOT'];
 
   /** The folder does not have to exist yet. */
-  constructor(dir: string, contexts: KnownContexts, console: Console) {
+  constructor(dir: string, copies: FolderCopies, rules: FileRules, contexts: KnownContexts, failures: FileFailures, turns: Turns) {
     this.#dir = dir;
+    this.#copies = copies;
+    this.#rules = rules;
     this.#contexts = contexts;
-    this.#console = console;
+    this.#failures = failures;
+    this.#turns = turns;
   }
 
-  async read(context: Context | StopContext, name: string): Promise<string | undefined> {
-    this.#check(context, name);
-    try {
-      return await readFile(this.#path(name), 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw this.#unavailable(error);
-    }
+  async read(context: Context | StopContext, path: string): Promise<string | undefined> {
+    this.#check(context, path);
+    const content = await this.#using(path, (file) => this.#rules.content(file));
+    return content && this.#rules.text(path, content);
   }
 
-  async write(context: Context | StopContext, name: string, text: string): Promise<void> {
-    this.#check(context, name);
-    if (typeof text !== 'string') throw new TypeError('the text of a file must be a string');
-    if (!text.isWellFormed()) throw new TypeError(`the text of "${name}" has lone surrogates, so it is not well-formed Unicode`);
-    const bytes = Buffer.byteLength(text, 'utf8');
-    if (bytes > this.#maxBytes) throw new RangeError(`"${name}" would have ${bytes} bytes as UTF-8, and a file can have at most ${this.#maxBytes}`);
-    // A new file that is renamed over the old one, so that a write is whole or not there at all.
+  async write(context: Context | StopContext, path: string, text: string): Promise<void> {
+    this.#check(context, path);
+    this.#rules.checkText(path, text);
     const temporary = join(this.#dir, `${this.#temporary}${randomUUID()}`);
     try {
       await mkdir(this.#dir, { recursive: true });
       await writeFile(temporary, text, 'utf8');
-      await rename(temporary, this.#path(name));
+      await this.#place(temporary, path);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
-      if (this.#fullCodes.includes((error as NodeJS.ErrnoException).code ?? '')) throw this.#full(error);
-      throw this.#unavailable(error);
+      throw this.#failures.from(error);
     }
   }
 
-  async list(context: Context | StopContext): Promise<readonly string[]> {
-    this.#contexts.state(context);
-    let entries: string[];
+  async fetch(context: Context | StopContext, path: string, target: string, maxBytes: number): Promise<boolean> {
+    this.#check(context, path);
+    this.#rules.checkMaxBytes(maxBytes);
+    await this.#copies.checkTarget(target);
+    return (await this.#using(path, async (file) => {
+      await this.#copies.put(file, target, maxBytes);
+      return true;
+    })) ?? false;
+  }
+
+  async save(context: Context | StopContext, path: string, source: string): Promise<void> {
+    this.#check(context, path);
+    await this.#copies.checkSource(source);
     try {
-      entries = await readdir(this.#dir);
+      await this.#copies.take(source, (copy) => this.#place(copy, path));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Object.freeze([]);
-      throw this.#unavailable(error);
-    }
-    const names = entries.filter((entry) => entry.startsWith(this.#prefix)).map((entry) => entry.slice(this.#prefix.length));
-    return Object.freeze(names.filter((name) => this.#valid(name)).sort());
-  }
-
-  async remove(context: Context | StopContext, name: string): Promise<void> {
-    this.#check(context, name);
-    try {
-      await rm(this.#path(name), { force: true });
-    } catch (error) {
-      throw this.#unavailable(error);
+      throw this.#failures.from(error);
     }
   }
 
-  #check(context: Context | StopContext, name: string): void {
+  async list(context: Context | StopContext): Promise<readonly UserFile[]> {
     this.#contexts.state(context);
-    if (typeof name !== 'string' || !this.#valid(name)) {
-      throw new TypeError(`"${String(name)}" is not the name of a file: at most ${this.#maxLength} characters, lowercase words of letters and digits joined by single hyphens, and at most one extension, such as "meeting-notes.md"`);
+    try {
+      return Object.freeze(await this.#below(this.#dir, ''));
+    } catch (error) {
+      throw this.#failures.from(error);
     }
   }
 
-  #valid(name: string): boolean {
-    return name.length <= this.#maxLength && this.#pattern.test(name);
+  async remove(context: Context | StopContext, path: string): Promise<void> {
+    this.#check(context, path);
+    const full = this.#full(path);
+    try {
+      await this.#turns.take(full, () => rm(full, { force: true }));
+    } catch (error) {
+      throw this.#failures.from(error);
+    }
   }
 
-  #path(name: string): string {
-    return join(this.#dir, `${this.#prefix}${name}`);
+  #check(context: Context | StopContext, path: string): void {
+    this.#contexts.state(context);
+    this.#rules.checkPath(path);
   }
 
-  #full(error: unknown): LocalUserFilesError {
-    this.#console.error('[cf-infra-app] there is no space for the files of the user:', error);
-    return new LocalUserFilesError('full', 'there is no space for more files of the user; remove some first');
+  /** Opens the file for the action. Returns undefined if there is no such file. */
+  async #using<Result>(path: string, action: (file: FileHandle) => Promise<Result>): Promise<Result | undefined> {
+    const full = this.#full(path);
+    try {
+      return await this.#turns.take(full, async () => {
+        const file = await this.#present(open(full, 'r'));
+        if (file === undefined) return undefined;
+        try {
+          return await action(file);
+        } finally {
+          await file.close();
+        }
+      });
+    } catch (error) {
+      throw this.#failures.from(error);
+    }
   }
 
-  /** The app learns nothing more than that it can try again; the developer sees the cause. */
-  #unavailable(error: unknown): LocalUserFilesError {
-    this.#console.error('[cf-infra-app] the files of the user are not available:', error);
-    return new LocalUserFilesError('unavailable', 'the files of the user are not available now; try again later');
+  /** Moves a complete file over the old one, so that a write is whole or not there at all. */
+  async #place(temporary: string, path: string): Promise<void> {
+    const full = this.#full(path);
+    await mkdir(dirname(full), { recursive: true });
+    await this.#turns.take(full, () => rename(temporary, full));
+  }
+
+  /** The files in a folder and the ones below it, with the start of their paths. */
+  async #below(dir: string, start: string): Promise<UserFile[]> {
+    const entries: Dirent[] = (await this.#present(readdir(dir, { withFileTypes: true }))) ?? [];
+    const found: UserFile[] = [];
+    for (const entry of entries) {
+      const prefix = entry.isDirectory() ? this.#folderPrefix : this.#filePrefix;
+      const part = entry.name.slice(prefix.length);
+      if (!entry.name.startsWith(prefix) || !this.#rules.isPart(part)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        found.push(...await this.#below(full, `${start}${part}/`));
+      } else {
+        // It can have been removed since.
+        const stats = await this.#present(stat(full));
+        if (stats) found.push(Object.freeze({ path: `${start}${part}`, size: stats.size }));
+      }
+    }
+    return found;
+  }
+
+  #full(path: string): string {
+    const parts = path.split('/');
+    const name = parts.pop();
+    return join(this.#dir, ...parts.map((part) => `${this.#folderPrefix}${part}`), `${this.#filePrefix}${name}`);
+  }
+
+  async #present<Result>(found: Promise<Result>): Promise<Result | undefined> {
+    try {
+      return await found;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
   }
 }

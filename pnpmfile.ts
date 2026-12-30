@@ -11,6 +11,7 @@ import { ChannelNameReader } from './src/channel-name-reader.ts';
 import { ConstructorReader } from './src/constructor-reader.ts';
 import { ContractFiles } from './src/contract-files.ts';
 import { ContractVersion } from './src/contract-version.ts';
+import { CopyReader } from './src/copy-reader.ts';
 import { EntryChecker } from './src/entry-checker.ts';
 import { HeritageReader } from './src/heritage-reader.ts';
 import { ImplementationFinder } from './src/implementation-finder.ts';
@@ -23,7 +24,6 @@ import { LocalArguments } from './src/local/local-arguments.ts';
 import { LocalChannels } from './src/local/local-channels.ts';
 import { LocalCommand } from './src/local/local-command.ts';
 import { LocalFolders } from './src/local/local-folders.ts';
-import { LocalOffers } from './src/local/local-offers.ts';
 import { LocalParts } from './src/local/local-parts.ts';
 import { LocalPrograms } from './src/local/local-programs.ts';
 import { LocalRoot } from './src/local/local-root.ts';
@@ -31,6 +31,7 @@ import type { LocalRootSettings } from './src/local/local-root-settings.ts';
 import { ProgramList } from './src/local/program-list.ts';
 import { ProgramWatcher } from './src/local/program-watcher.ts';
 import { ProjectLoader } from './src/local/project-loader.ts';
+import { Turns } from './src/local/turns.ts';
 import { MountChecker } from './src/mount-checker.ts';
 import { NpmrcSettings } from './src/npmrc-settings.ts';
 import { OverrideChecker } from './src/override-checker.ts';
@@ -61,7 +62,7 @@ const producerInterface = 'StateProducer';
 const consumerInterface = 'StateConsumer';
 const folderInterface = 'Folder';
 const userFilesInterface = 'UserFiles';
-const fileShareInterface = 'FileShare';
+const sharedUserFilesInterface = 'SharedUserFiles';
 const childProcessesInterface = 'ChildProcesses';
 const mountInterface = 'Mount';
 
@@ -77,8 +78,8 @@ const finder = new ImplementationFinder(
   manifest,
   new InterfaceReader(masker),
   new EntryChecker(files, masker, imports, new ConstructorReader(masker), heritage, channelNames, contractDir, channels),
-  new RootInterfaceReader(files, masker, imports, heritage, channelNames, new ProgramReader(), producerInterface, childProcessesInterface, [producerInterface, consumerInterface, folderInterface, userFilesInterface, fileShareInterface, childProcessesInterface]),
-  new WiringChecker(contractDir, producerInterface, consumerInterface, folderInterface, userFilesInterface, fileShareInterface, childProcessesInterface, mountInterface, [...channels.keys()]),
+  new RootInterfaceReader(files, masker, imports, heritage, channelNames, new ProgramReader(), new CopyReader(), producerInterface, childProcessesInterface, [producerInterface, consumerInterface, folderInterface, userFilesInterface, sharedUserFilesInterface, childProcessesInterface]),
+  new WiringChecker(contractDir, producerInterface, consumerInterface, folderInterface, userFilesInterface, sharedUserFilesInterface, childProcessesInterface, mountInterface, [...channels.keys()]),
   contractDir,
   sourceDir,
   entryInterface,
@@ -109,7 +110,7 @@ export const check = (dir: string): string[] => checker.check(dir);
 /**
  * For the root: returns the class of the published package that it has to create, what its constructor takes, the
  * channel that the app is on, the channels that it sends state to, how it gets what is sent to its own, and the folders,
- * files of the user and file shares that it needs, and the programs that may run because of it. It reads the source without running it, and throws an error if it finds problems.
+ * files of the user and shared files that it needs, and the programs that may run because of it. It reads the source without running it, and throws an error if it finds problems.
  */
 export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.load());
 
@@ -120,7 +121,7 @@ export const wiring = (dir: string): Wiring => finder.wiring(dir, contractFiles.
 export const serve = async (settings: LocalRootSettings): Promise<LocalRoot> => {
   const channels = new LocalChannels();
   const folders = new LocalFolders(settings.dataDir);
-  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, new LocalOffers(), new FileCopier(1024 * 1024, 50), console, settings.freshInstances, settings.gracePeriod);
+  const parts = new LocalParts(settings.identity, channels, new KnownContexts(), folders, new FileCopier(1024 * 1024, 50), new Turns(), console, settings.freshInstances, settings.gracePeriod);
   const loader = new ProjectLoader(checker, finder, contractFiles, manifest);
   const windows = process.platform === 'win32';
   const system = new ProgramList([{ dir: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32'), path: 'conhost.exe' }], windows);

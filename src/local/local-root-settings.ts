@@ -8,9 +8,9 @@ export interface LocalRootSettings {
   readonly port: number;
   /** The user of every request, and of every message that the local root sends for a program that is not an app. */
   readonly identity: Identity;
-  /** Where the folders and the files of the users of the apps are, one per package and interface name. They are kept between runs. */
+  /** Where the folders and the files of the users of the apps are, one per package and interface name, and their shared files, one per channel and interface name. They are kept between runs. */
   readonly dataDir: string;
-  /** Empties the folders and the files of the users of these projects before they start. */
+  /** Empties the folders, the files of the users and the shared files of these projects before they start. */
   readonly clear: boolean;
   /** Creates a new instance for every request and message, except of an app with folders or child processes, so that state kept in fields shows up. */
   readonly freshInstances: boolean;

@@ -100,7 +100,7 @@ export class Writer implements Bootstrap {
       if (action === 'remove') await this.#journal.remove(context, name);
       if (action === 'copy') await this.#journal.read({ ...context }, name);
       if (action === 'read') return Response.json({ text: (await this.#journal.read(context, name)) ?? null });
-      return Response.json({ names: await this.#journal.list(context) });
+      return Response.json({ names: (await this.#journal.list(context)).map(({ path }) => path) });
     } catch (error) {
       return Response.json({ error: error.constructor.name, reason: error.reason ?? null, message: error.message }, { status: 400 });
     }
@@ -189,8 +189,8 @@ test('keeps text files of the user, under the rules of the contract', async (t) 
   await json('/remove?name=con');
   await json('/remove?name=con');
   assert.deepEqual(new Set((await json('/list')).names), new Set(['meeting-notes.md', '2026-12-17']));
-  for (const name of ['Notes', 'a--b', '-a', 'a.', 'a.b.c', 'a/b', '..', 'a_b', 'a.MD', 'x'.repeat(33), '']) {
-    assert.match((await json(`/read?name=${encodeURIComponent(name)}`)).message, /is not the name of a file/, name);
+  for (const name of ['Notes', 'a--b', '-a', 'a.', 'a.b.c', 'a/', '..', 'a_b', 'a.MD', 'x'.repeat(33), '']) {
+    assert.match((await json(`/read?name=${encodeURIComponent(name)}`)).message, /is not the path of a file/, name);
   }
   assert.equal((await json(`/write?name=${'x'.repeat(29)}.md&text=ok`)).names.length, 3);
   assert.deepEqual((await json('/write?name=big&size=10000001')).error, 'RangeError');
@@ -225,7 +225,7 @@ test('tells the app that the files of the user are not available, and nothing mo
   writeFileSync(join(user, 'Journal'), '');
   const broken = await projects.serve([dir]);
   const answer = JSON.parse(await text(broken, '/write?name=a&text=x'));
-  assert.deepEqual(answer, { error: 'LocalUserFilesError', reason: 'unavailable', message: 'the files of the user are not available now; try again later' });
+  assert.deepEqual(answer, { error: 'LocalUserFilesError', reason: 'unavailable', message: 'the files are not available now; try again later' });
   assert.equal(JSON.parse(await text(broken, '/list')).reason, 'unavailable');
   assert.equal(logged.mock.callCount(), 2);
   // A wrong name is not that error.
@@ -345,7 +345,7 @@ export class Flusher implements Bootstrap {
   async handle(context) {
     const url = new URL(context.request.url);
     if (url.pathname.endsWith('/queue')) { this.#pending.push(url.searchParams.get('text')); return new Response('queued'); }
-    const names = await this.#journal.list(context);
+    const names = (await this.#journal.list(context)).map(({ path }) => path);
     return Response.json({ queued: names.filter((name) => name.startsWith('q-')).map((name) => name.slice(2)).sort(), stop: JSON.parse((await this.#journal.read(context, 'stop.json')) ?? 'null') });
   }
   async beforeStop(context) {

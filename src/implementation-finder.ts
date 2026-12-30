@@ -3,6 +3,7 @@ import type { ContractInterface } from './contract-interface.ts';
 import type { EntryChecker } from './entry-checker.ts';
 import type { ExportsReport } from './exports-report.ts';
 import type { FoundClass } from './found-class.ts';
+import type { FoundCopy } from './found-copy.ts';
 import type { ImplementingClass } from './implementing-class.ts';
 import type { InterfaceReader } from './interface-reader.ts';
 import type { PackageManifest } from './package-manifest.ts';
@@ -63,6 +64,7 @@ export class ImplementationFinder {
     const entries: FoundClass[] = [];
     const own: RootInterface[] = [];
     const classes: ImplementingClass[] = [];
+    const copies: FoundCopy[] = [];
     let found: string | undefined;
     for (const name of this.#sourceFiles(dir)) {
       const file = `${this.#sourceDir}/${name}`;
@@ -73,11 +75,12 @@ export class ImplementationFinder {
       entries.push(...report.classes);
       own.push(...declared.interfaces);
       classes.push(...declared.classes);
+      copies.push(...declared.copies);
       if (report.classes.length === 0) continue;
       if (found !== undefined) problems.push(`both ${found} and ${path} implement ${choice}; the root needs exactly one`);
       found = path;
     }
-    problems.push(...this.#wiringChecker.check(entries, classes, own, contractFiles, Object.keys(this.#manifest.read(dir).dependencies ?? {})));
+    problems.push(...this.#wiringChecker.check(entries, classes, copies, own, contractFiles, Object.keys(this.#manifest.read(dir).dependencies ?? {})));
     if (found === undefined) {
       problems.push(`no class in ${this.#sourceDir}/ implements ${choice}`);
       return { problems, exports: {}, wiring: undefined };

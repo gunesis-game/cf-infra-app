@@ -27,7 +27,7 @@ export class LocalApp implements ChannelSubscriber {
   #instance: Bootstrap | undefined;
   #stopped: Promise<void> | undefined;
 
-  /** Aborts `ended` when the app has stopped, which ends the files that it offers. */
+  /** Aborts `ended` when the app has stopped, which ends the copies of files that it is making. */
   constructor(project: LoadedProject, address: string, create: () => Bootstrap, fresh: boolean, identity: Identity, contexts: KnownContexts, parts: LocalParts, gracePeriod: number, ended: AbortController) {
     this.name = project.name;
     this.path = project.path;

@@ -68,7 +68,7 @@ export class LocalRoot {
       const same = checked.slice(0, index).find((other) => other.path === project.path || other.name === project.name);
       if (same) throw new Error(`cf-infra-app: ${project.dir} has the ${same.path === project.path ? `path ${project.path}` : `name ${project.name}`} of ${same.dir}`);
     }
-    if (this.#settings.clear) for (const project of checked) this.#folders.clear(project.name);
+    if (this.#settings.clear) for (const project of checked) this.#clear(project);
     try {
       // Before any code of the apps runs.
       await this.#programs.watch(checked);
@@ -77,6 +77,11 @@ export class LocalRoot {
       await this.#programs.stop();
       throw error;
     }
+  }
+
+  #clear({ name, wiring }: CheckedProject): void {
+    this.#folders.clear(name);
+    if (wiring.channel) for (const shared of wiring.sharedUserFiles) this.#folders.clearShared(wiring.channel.name, shared.name);
   }
 
   async #run(checked: CheckedProject[]): Promise<void> {

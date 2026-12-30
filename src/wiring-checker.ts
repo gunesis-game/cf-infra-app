@@ -1,5 +1,6 @@
 import type { ConstructorParameter } from './constructor-parameter.ts';
 import type { FoundClass } from './found-class.ts';
+import type { FoundCopy } from './found-copy.ts';
 import type { ImplementingClass } from './implementing-class.ts';
 import type { Imported } from './imported.ts';
 import type { RootInterface } from './root-interface.ts';
@@ -12,7 +13,7 @@ export class WiringChecker {
   readonly #consumerInterface: string;
   readonly #folderInterface: string;
   readonly #userFilesInterface: string;
-  readonly #fileShareInterface: string;
+  readonly #sharedUserFilesInterface: string;
   readonly #childProcessesInterface: string;
   readonly #mountInterface: string;
   readonly #channelInterfaces: string[];
@@ -24,7 +25,7 @@ export class WiringChecker {
     consumerInterface: string,
     folderInterface: string,
     userFilesInterface: string,
-    fileShareInterface: string,
+    sharedUserFilesInterface: string,
     childProcessesInterface: string,
     mountInterface: string,
     channelInterfaces: string[],
@@ -34,7 +35,7 @@ export class WiringChecker {
     this.#consumerInterface = consumerInterface;
     this.#folderInterface = folderInterface;
     this.#userFilesInterface = userFilesInterface;
-    this.#fileShareInterface = fileShareInterface;
+    this.#sharedUserFilesInterface = sharedUserFilesInterface;
     this.#childProcessesInterface = childProcessesInterface;
     this.#mountInterface = mountInterface;
     this.#channelInterfaces = channelInterfaces;
@@ -44,15 +45,16 @@ export class WiringChecker {
    * Takes the file of every interface of the contract, because the app's own interfaces must have other names, and the
    * packages that the app depends on.
    */
-  check(entries: FoundClass[], classes: ImplementingClass[], own: RootInterface[], contract: Map<string, string>, dependencies: string[]): string[] {
+  check(entries: FoundClass[], classes: ImplementingClass[], copies: FoundCopy[], own: RootInterface[], contract: Map<string, string>, dependencies: string[]): string[] {
     const consumers = this.#extending(own, this.#consumerInterface);
+    const onChannel = [...consumers, ...this.#extending(own, this.#sharedUserFilesInterface)];
     return [
       ...own.flatMap((found, index) => this.#checkName(found, own.slice(0, index), contract).map((problem) => `./${found.file}: ${problem}`)),
       ...[consumers, this.#extending(own, this.#childProcessesInterface)].flatMap((found) => this.#checkOnlyOne(found)),
-      ...this.#checkFileShares(own),
+      ...this.#checkCopies(copies, own),
       ...this.#checkPrograms(own, dependencies),
       ...entries.flatMap((entry) => this.#checkParameters(entry, own, contract).map((problem) => `./${entry.file}: ${problem}`)),
-      ...entries.flatMap((entry) => this.#checkChannel(entry, consumers)),
+      ...entries.flatMap((entry) => this.#checkChannel(entry, onChannel)),
       ...this.#checkClasses(classes, own, contract),
     ];
   }
@@ -68,7 +70,7 @@ export class WiringChecker {
       ...(consumer && { consumer: { name: consumer.name, file: consumer.file } }),
       folders: this.#extending(own, this.#folderInterface).map(({ name, file }) => ({ name, file })),
       userFiles: this.#extending(own, this.#userFilesInterface).map(({ name, file }) => ({ name, file })),
-      fileShares: this.#extending(own, this.#fileShareInterface).map(({ name, file }) => ({ name, file })),
+      sharedUserFiles: this.#extending(own, this.#sharedUserFilesInterface).map(({ name, file }) => ({ name, file })),
       ...(childProcesses && { childProcesses: { name: childProcesses.name, file: childProcesses.file, programs: childProcesses.programs } }),
     };
   }
@@ -81,11 +83,12 @@ export class WiringChecker {
     return others.map(({ name, file, parent }) => `./${file}: ${name} extends ${parent}, and so does ${first.name} in ./${first.file}; a package can only have one`);
   }
 
-  /** Files are only offered from the app's own folders, and only fetched to them. */
-  #checkFileShares(own: RootInterface[]): string[] {
+  /** Files are only copied to and from the app's own folders. */
+  #checkCopies(copies: FoundCopy[], own: RootInterface[]): string[] {
     if (this.#extending(own, this.#folderInterface).length > 0) return [];
-    return this.#extending(own, this.#fileShareInterface).map(({ name, file }) =>
-      `./${file}: ${name} extends ${this.#fileShareInterface}, so the package also needs an interface that extends ${this.#folderInterface}, for the files that it offers and fetches`);
+    const files = [...this.#extending(own, this.#userFilesInterface), ...this.#extending(own, this.#sharedUserFilesInterface)];
+    return copies.filter(({ type }) => files.some(({ name, file }) => type.name === name && type.file === file)).map(({ file, call }) =>
+      `./${file}: ${call} copies a file to or from a folder of the app, so the package also needs an interface that extends ${this.#folderInterface}`);
   }
 
   /** A program is in a package that is installed with the app, or in a folder that the app has. */
@@ -99,10 +102,10 @@ export class WiringChecker {
     }));
   }
 
-  /** An app that is on no channel never gets a message. */
-  #checkChannel({ name, file, implemented, channel }: FoundClass, consumers: RootInterface[]): string[] {
-    if (consumers.length === 0 || channel !== undefined) return [];
-    return [`./${file}: ${name} must implement ${this.#channelInterfaces.join(' or ')} instead of ${implemented.join(' and ')}, because ${consumers[0].name} extends ${this.#consumerInterface}`];
+  /** An app that is on no channel never gets a message, and has nobody to have files with. */
+  #checkChannel({ name, file, implemented, channel }: FoundClass, [first]: RootInterface[]): string[] {
+    if (first === undefined || channel !== undefined) return [];
+    return [`./${file}: ${name} must implement ${this.#channelInterfaces.join(' or ')} instead of ${implemented.join(' and ')}, because ${first.name} extends ${first.parent}`];
   }
 
   /** Reports classes that implement what only the root may implement. */
@@ -117,7 +120,7 @@ export class WiringChecker {
 
   /** The interfaces that an app's own ones extend, and that only the root implements. */
   #parents(): string[] {
-    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface, this.#fileShareInterface, this.#childProcessesInterface];
+    return [this.#producerInterface, this.#consumerInterface, this.#folderInterface, this.#userFilesInterface, this.#sharedUserFilesInterface, this.#childProcessesInterface];
   }
 
   /** The name says what the constructor takes, and identifies a folder or files of the user. */

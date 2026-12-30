@@ -43,7 +43,7 @@ test('tells the root what an app sends, gets and keeps', async (t) => {
     consumer: { name: 'Incoming', file: 'src/incoming.ts' },
     folders: [{ name: 'Data', file: 'src/data.ts' }],
     userFiles: [],
-    fileShares: [],
+    sharedUserFiles: [],
   });
 });
 
@@ -98,23 +98,40 @@ for (const [source, parameters, expected] of [
   });
 }
 
-const share = "import type { FileShare } from '../config/file-share.ts';\nexport interface Files extends FileShare {}\n";
-const sharing = (parameters: string): string => app(parameters, 'Bootstrap').replace("import type { Notes } from './notes.ts'", "import type { Files } from './files.ts'");
+const album = "import type { SharedUserFiles } from '../config/shared-user-files.ts';\nexport interface Album extends SharedUserFiles {}\n";
+const sharing = (parameters: string, implemented: string, body = ''): string => app(parameters, implemented)
+  .replace("import type { Notes } from './notes.ts'", "import type { Album } from './album.ts'")
+  .replace(/(export class App .*\{\n)/, `$1${body}`);
 
-test('tells the root with which interfaces an app gives files', async (t) => {
-  const dir = project(t, { 'data.ts': data, 'files.ts': share }, sharing('data: Data, files: Files'));
+test('tells the root which files an app has together with others on its channel', async (t) => {
+  const dir = project(t, { 'data.ts': data, 'album.ts': album }, sharing('data: Data, album: Album', "GroupChannel<'notes'>", '  readonly #album: Album;\n  add() { return this.#album.save(); }\n'));
   await new Fixtures(t).configure(dir);
   assert.deepEqual(check(dir), []);
   const found = wiring(dir);
-  assert.deepEqual([found.app.takes, found.fileShares, found.userFiles], [['Data', 'Files'], [{ name: 'Files', file: 'src/files.ts' }], []]);
+  assert.deepEqual([found.app.takes, found.sharedUserFiles, found.userFiles, found.channel?.name], [['Data', 'Album'], [{ name: 'Album', file: 'src/album.ts' }], [], 'notes']);
 });
 
-test('rejects an app that gives files and has no folder', async (t) => {
-  const dir = project(t, { 'files.ts': share }, sharing('files: Files'));
-  const expected = /\.\/src\/files\.ts: Files extends FileShare, so the package also needs an interface that extends Folder/;
+test('rejects shared files in an app that is on no channel', async (t) => {
+  const dir = project(t, { 'album.ts': album }, sharing('album: Album', 'Bootstrap'));
+  const expected = /\.\/src\/app\.ts: App must implement GroupChannel or HubChannel instead of Bootstrap, because Album extends SharedUserFiles/;
   await assert.rejects(new Fixtures(t).configure(dir), expected);
   assert.throws(() => wiring(dir), expected);
 });
+
+for (const [body, call] of [
+  ['  readonly #album: Album;\n  add() { return this.#album.save(); }\n', 'this.#album.save'],
+  ['  #album: Album\n  add() { return this\n    .#album\n    .fetch(); }\n', 'this.#album.fetch'],
+  ['  readonly #album: Album;\n  add() { return this.#album.read(); } // this.#album.save()\n'],
+  ['  readonly #album;\n  add() { return this.#album.save(); }\n'],
+  ['  readonly #page: Page;\n  readonly #album: Album;\n  add() { this.#page.save(); return fetch(this.#page.url); }\n'],
+] as [string, string?][]) {
+  test(`without a folder, ${call === undefined ? 'accepts' : 'rejects'}: ${body.trim()}`, async (t) => {
+    const dir = project(t, { 'album.ts': album }, sharing('album: Album', "HubChannel<'notes'>", body));
+    const configured = new Fixtures(t).configure(dir);
+    if (call === undefined) await configured;
+    else await assert.rejects(configured, new RegExp(`\\./src/app\\.ts: ${call} copies a file to or from a folder of the app, so the package also needs an interface that extends Folder`));
+  });
+}
 
 test('the interfaces of the contract can be imported under another name', async (t) => {
   const renamed = Object.fromEntries(Object.entries(all).map(([name, text]) => [name, text
@@ -162,7 +179,7 @@ test('rejects a consumer in an app that is on no channel', async (t) => {
 for (const [parameters, expected] of [
   ['notes: Notes, incoming: Incoming', /App must take Data in its constructor, because Data extends Folder/],
   ['notes: Notes, incoming: Incoming, a: Data, b: Data', /App takes Data more than once/],
-  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder, UserFiles, FileShare or ChildProcesses/],
+  ['notes: Notes, incoming: Incoming, data: Folder', /App cannot take "data: Folder".*StateProducer, StateConsumer, Folder, UserFiles, SharedUserFiles or ChildProcesses/],
   ["notes: StateProducer<'notes'>, incoming: Incoming, data: Data", /App cannot take "notes: StateProducer<'notes'>"/],
 ] as [string, RegExp][]) {
   test(`rejects the constructor parameters (${parameters})`, async (t) => {
@@ -175,5 +192,5 @@ test('other interfaces with these names, or a stand-in in a test, are the projec
   const own = "import type { Folder, StateConsumer } from './own.ts';\ninterface Mine extends Folder { x: 1 }\nclass Own implements StateConsumer, Mine {}\n";
   const dir = project(t, { 'mine.ts': own, 'fake.test.ts': `${imports}class Fake implements StateConsumer {}\n` }, fixtures.plugin);
   await fixtures.configure(dir);
-  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [], fileShares: [] });
+  assert.deepEqual(wiring(dir), { app: { name: 'App', file: 'src/app.ts', takes: [] }, producers: [], folders: [], userFiles: [], sharedUserFiles: [] });
 });

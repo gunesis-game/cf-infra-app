@@ -38,7 +38,7 @@ Then, in each project:
 
    Keep the `contract` that the plugin wrote there. To change the path, publish a new version.
 
-4. If the app sends something to other apps, declare in `src/` which [channel](#messages) it goes to. The root implements it, so the app has no code for that. If the app keeps something itself, ask for a [folder](#folders), or for [files of the user](#files-of-the-user) that follow them to every place, in the same way.
+4. If the app sends something to other apps, declare in `src/` which [channel](#messages) it goes to. The root implements it, so the app has no code for that. If the app keeps something itself, ask for a [folder](#folders), or for [files](#files-of-the-user) that follow the user to every place or that everyone on a channel has together, in the same way.
 
    ```ts
    // src/notes.ts
@@ -78,12 +78,12 @@ Then, in each project:
 
 The root creates the app and passes these objects to its constructor; there is nothing to configure. The constructor:
 
-- takes every interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
+- takes every interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `SharedUserFiles` or `ChildProcesses`, exactly once, and `Mount` from `config/mount.ts` if it wants that, in any order and nothing else
 - names the interface itself as the type, `notes: Notes`, imported from the file that declares it
 
 What belongs to one request or message goes to `handle`, in one object that is described in `config/context.ts`.
 
-One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only what is in a [folder](#folders) or in [files of the user](#files-of-the-user) is kept. An app that takes a folder is the exception: at most one instance of it uses the same folder at a time.
+One instance handles many requests, also at the same time, so do not keep anything in its fields that belongs to one request. The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of them may get a request, and they do not share their fields. Only what is in a [folder](#folders), in [files of the user](#files-of-the-user) or in [shared files](#shared-files) is kept. An app that takes a folder is the exception: at most one instance of it uses the same folder at a time.
 
 ### Messages
 
@@ -177,7 +177,7 @@ export interface Data extends Folder {}
 The constructor takes it like the rest, `data: Data`, and `data.path` is the full path of a folder that exists. An app can have any number of them. How it keeps things there, in JSON files, SQLite or anything else, is the decision of the author.
 
 - The name of the interface identifies the folder, so a renamed one starts empty. It is the same folder after a restart and for the next version, so a new version must be able to read what an older one wrote.
-- **Only the app itself reads and writes its folders.** No other app can reach them. The root never looks at what is in them, so nothing is checked, moved or backed up unless the app does it. The one exception is a file that the app itself offers or fetches, see [Files for other apps](#files-for-other-apps).
+- **Only the app itself reads and writes its folders.** No other app can reach them. The root never looks at what is in them, so nothing is checked, moved or backed up unless the app does it. The one exception is a file that the app itself copies with `fetch` or `save`, see [Files of the user](#files-of-the-user).
 - **It must survive a sudden stop.** The app can be stopped at any moment, also in the middle of a write, for example when the computer shuts down. So use a database that is made for that, or write a new file and then rename it over the old one.
 - At most one instance uses the same folder at a time, also while a new version is deployed, so the app can use a mechanism that allows only one writer. It can still get many requests at the same time.
 - A folder belongs to the place where the app runs. In another place, the app has another one.
@@ -186,7 +186,7 @@ An app that keeps what other apps send is nothing special: it has a consumer and
 
 ### Files of the user
 
-Text that belongs to the user, and not to the place where the app runs, goes in files of the user: a note written in one place is there when the same user opens the same app in another one. The app declares a flat folder of them in the same way:
+What belongs to the user, and not to the place where the app runs, goes in files of the user: a note or a photo saved in one place is there when the same user opens the same app in another one. The app declares them in the same way:
 
 ```ts
 // src/journal.ts
@@ -195,69 +195,78 @@ import type { UserFiles } from '../config/user-files.ts';
 export interface Journal extends UserFiles {}
 ```
 
-The constructor takes it like the rest, `journal: Journal`. It has four members, and each takes the `context` that `handle` or [`beforeStop`](#before-a-stop) got:
+The constructor takes it like the rest, `journal: Journal`. Each member takes the `context` that `handle` or [`beforeStop`](#before-a-stop) got:
 
 ```ts
+// Text
 const text = await this.#journal.read(context, 'meeting-notes.md'); // undefined if there is no such file
 await this.#journal.write(context, 'meeting-notes.md', `${text ?? ''}\n- one more`);
-const names = await this.#journal.list(context); // in no particular order
+
+// Any file, copied from and to a folder of the app
+await this.#journal.save(context, 'holiday/photo.png', join(this.#data.path, 'photo.png'));
+const found = await this.#journal.fetch(context, 'holiday/photo.png', join(this.#data.path, 'copy.png'), 20_000_000); // false if there is no such file
+
+const files = await this.#journal.list(context); // [{ path: 'holiday/photo.png', size: 81234 }, ...], in no particular order
 await this.#journal.remove(context, 'meeting-notes.md'); // nothing happens if it is not there
 ```
 
 - **They belong to the user who is signed in where the app runs**, the same user that a producer sends as, also for the context of a message from somebody else. The same app gets the same files in every place where that user runs it.
 - **Only the app itself reaches them.** The name of the interface identifies them, so a renamed one starts with no files. An app can have any number of them.
-- **Text only**, of any kind: notes, Markdown, JSON, CSV or code, kept and returned exactly as it was written. It must be well-formed Unicode, and at most 10 000 000 bytes as UTF-8.
-- **A name** has at most 32 characters: lowercase letters and digits, in words joined by single hyphens, and at most one extension, such as `meeting-notes.md`, `settings.json` or `2026-12-17`. There are no folders inside.
-- A wrong name, text that is too long or not text, and a context that the root did not make, are refused with an error.
-- **A write is whole or not there at all.** When two places write the same name, the last complete write wins. Any number of instances may use the same files at the same time.
-- **Every place sees a write at once.** Once `write` or `remove` has resolved, a `read` or `list` in any place returns that text, or the lack of that file, or the result of a later write or remove.
+- **Any file**, text or binary, of any size, kept and returned exactly as it was. A large file does not fit in memory, so `fetch` and `save` copy it to and from a [folder](#folders), and an app that uses them needs one. The last argument of `fetch` is how many bytes the app accepts.
+- **`read` and `write` are for text** of any kind: notes, Markdown, JSON, CSV or code. It must be well-formed Unicode, and at most 10 000 000 bytes as UTF-8. They work on the same files as `fetch` and `save`, but `read` refuses a file that is larger or that is not text.
+- **A path** has one or more parts joined by `/`, such as `holiday/photo.png`. Each part has at most 32 characters: lowercase letters and digits, in words joined by single hyphens, and at most one extension, such as `meeting-notes.md`, `settings.json` or `2026-12-17`. There are no folders to create or remove, and `holiday` can be a file as well.
+- **`fetch` and `save` only use the app's own folders.** They take a full path inside one. Any other is refused with an error, also one that leads outside through a link. The folder that a fetched file goes in must exist.
+- A wrong path, text that is too long or not text, and a context that the root did not make, are refused with an error.
+- **Whole or not at all.** When two places write the same path, the last complete write wins. Until `fetch` resolves, nothing new is in the folder, and a file that was there stays. Any number of instances may use the same files at the same time.
+- **Do not save a file that is still written to**, such as the one of an open database, but a copy of it. If it changes during the copy, `save` throws an error.
+- **Every place sees a change at once.** Once `write`, `save` or `remove` has resolved, every other member in any place sees that file, or the lack of it, or the result of a later change.
 - **The space can run out.** The contract sets no limit on the number of files or their total size, but a root may have one for each user.
-- **When the files are not available, every member throws an error with a `reason`**, which `config/user-files-error.ts` describes. `'not-allowed'`: the user has not allowed the root to keep their files, or that permission has ended, so the app can tell them to allow it where they signed in. `'full'`: a write that would add files or text is over the root's limit, and trying again does not help until something is removed, so the app can ask the user to remove files, or remove some itself. `'unavailable'`: anything else, so the app can try again later. The app learns nothing more, and the rest of it goes on working.
+- `fetch` and `save` can take long, and have no time limit for a copy that goes on.
 
-There are no binary files, no sharing between users or apps (for both, see [Files for other apps](#files-for-other-apps)), no folders inside, no metadata, versions or notifications of changes. How and where the root keeps the files is its own business.
-
-### Files for other apps
-
-An app can give a file, such as a photo, a video or a database, to an app of someone else, to itself in another place, or to another app in the same place. It declares that in the same way, and also needs a [folder](#folders):
-
-```ts
-// src/files.ts
-import type { FileShare } from '../config/file-share.ts';
-
-export interface Files extends FileShare {}
-```
-
-The constructor takes it like the rest, `files: Files`. One app offers a file, and sends the text that it gets for it in a message or an answer. The other app decides whether it wants the file, and fetches it:
-
-```ts
-// In the app that has the file
-const offer = await this.#files.offer(context, join(this.#data.path, 'photo.jpg'));
-await this.#notes.produce(context, JSON.stringify({ name: 'photo.jpg', offer }));
-await this.#files.withdraw(context, offer); // later, when nobody may fetch it any more
-
-// In the app that wants it, with the offer from the message
-await this.#files.fetch(context, offer, join(this.#data.path, 'received.jpg'), 20_000_000);
-```
-
-- **Whoever has the text can fetch the file**, any number of times, while it is offered. So the app decides who may have the file by whom it gives the text to. Every subscriber of a group sees a message. The text cannot be guessed, and says nothing to an app.
-- **Any file**, text or binary, of any size. The last argument is how many bytes the fetching app accepts, because nobody has checked what the other one says about the file. Do not use a name from a message as a path without checking it.
-- **Only in the app's own folders.** Both paths are full paths inside a folder of the app that uses them. Any other path is refused with an error, also one that leads outside through a link. The folder that the new file goes in must exist.
-- **Whole or not at all.** Until `fetch` resolves, nothing new is at the path, and a file that was there stays. Afterwards the new file replaces it.
-- **An offer is for the file as it is when it is fetched.** If it changes during the copy, `fetch` throws an error. So offer a copy of a file that is still written to, such as the one of an open database.
-- **An offer ends** with `withdraw`, or when the instance that made it stops, and so do the copies of it that are not done. Only the app that made it can withdraw it. The root keeps no copy, so the app has to run in the place that has the file.
-- `fetch` can take long, and has no time limit for a copy that goes on.
-- It works in the same way whether or not the other app runs in the same place.
-
-When it does not work, `fetch` throws an error with a `reason`, which `config/file-share-error.ts` describes. A wrong path, size or context gives an error without one. A root may not be able to connect every two places, so an app must be able to go on without the file.
+When the root cannot do what the app asks, it throws an error with a `reason`, which `config/user-files-error.ts` describes. The app learns nothing more, and the rest of it goes on working.
 
 | `reason` | Meaning | What the app can do |
 |---|---|---|
-| `'gone'` | Nobody offers this now, or the file is not there any more | Ask for a new offer |
-| `'too-large'` | More bytes than the app accepts | Ask the user |
-| `'full'` | No space in this place | Ask the user to make space |
-| `'unavailable'` | Anything else, also when the two places cannot reach each other or the file changed during the copy | Try again later, or tell the user |
+| `'not-allowed'` | The user has not allowed the root to keep their files, or that permission has ended | Tell them to allow it where they signed in |
+| `'full'` | For `write` and `save`, the root keeps no more. For `fetch`, there is no space where the app runs | Ask the user to remove files, or remove some itself. Trying again does not help before that |
+| `'changed'` | Only for [shared files](#shared-files): somebody else changed or removed the file | Read it again, and make the change again or ask the user |
+| `'too-large'` | More bytes than the app accepts, or than a text can have | Ask the user, or use `fetch` instead of `read` |
+| `'unavailable'` | Anything else, also when the file changed during a `save` | Try again later, or tell the user |
 
-There is no progress, no copying of whole folders, no continuing of a copy that was interrupted, and an offer does not survive a restart.
+`'unavailable'` can be true for one file while the others work, because a root may keep the contents where they cannot always be reached. `list` still has that file. So an app must be able to go on without it.
+
+### Shared files
+
+Files that belong to everyone on the app's [channel](#channels) have the same members, and an interface of their own. So what is shared is explicit, and an app cannot share a file by mistake:
+
+```ts
+// src/album.ts
+import type { SharedUserFiles } from '../config/shared-user-files.ts';
+
+export interface Album extends SharedUserFiles {}
+```
+
+Everything under [Files of the user](#files-of-the-user) about texts, paths, folders and errors is true for them too. This is different:
+
+- **Who gets them:** every app on the same channel that declares an interface with the same name, whatever package it comes from, for every user and in every place. So the authors on a channel agree on that name too. An app that the channel refuses as a subscriber still gets them.
+- **Only an app on a channel can have them**, so its class implements `GroupChannel` or `HubChannel`.
+- **They belong to nobody.** Everyone can read, change and remove them, and a path is one file for everyone. Saving a file here gives it away. Nobody has checked what is in a file, so check it before using it.
+- **Who saved a file last, and when,** is in `list`, as `savedBy` and `savedAt`. It is the user who was signed in where that app ran, as verified by the root. It is information, and gives no rights.
+- **Nobody overwrites a change that they have not seen.** `read`, `fetch` and `list` give a `revision`, a text that stands for the file as it is at that moment and says nothing else. `write`, `save` and `remove` take the one that the change was made from, or none for a new file. If the file has another one by then, they throw an error with the reason `'changed'`, and nothing is written or removed. `write` and `save` return the new revision, for the next change.
+
+```ts
+const plan = await this.#album.read(context, 'plan.md'); // { text, revision }, or undefined
+const next = await this.#album.write(context, 'plan.md', `${plan?.text ?? ''}\n- one more`, plan?.revision);
+await this.#album.write(context, 'plan.md', 'all new', next);
+
+const revision = await this.#album.fetch(context, 'holiday/photo.png', path, 20_000_000); // or undefined
+await this.#album.save(context, 'holiday/photo.png', path, revision);
+
+const [file] = await this.#album.list(context); // { path, size, revision, savedBy: { user, email }, savedAt: Date }
+await this.#album.remove(context, file.path, file.revision);
+```
+
+There is no news of changes: an app with shared files is on a channel, so it can send a message there. There are no earlier versions of a file, no rights for single users, and no progress of a copy. How and where the root keeps files, and how they get from one place to another, is its own business.
 
 ### Child processes
 
@@ -315,7 +324,7 @@ async beforeStop(context: StopContext): Promise<void> {
 
 - The root calls it once for an instance, before it stops, restarts or replaces it as planned, also for a new version.
 - From then on the instance gets no new requests or messages. The ones that it is handling may finish, also while `beforeStop` runs.
-- `context` is described in `config/stop-context.ts`. The root made it, so the files of the user, a file share, `produce` and `consume` accept it until `beforeStop` settles or the grace period is over. `identity` is the user where the app runs, and `consume` returns `undefined` for it.
+- `context` is described in `config/stop-context.ts`. The root made it, so the files of the user, shared files, `produce` and `consume` accept it until `beforeStop` settles or the grace period is over. `identity` is the user where the app runs, and `consume` returns `undefined` for it.
 - `context.gracePeriod` is how many milliseconds the root waits, and `context.signal` is aborted when that time is over. From then on the root may stop the instance, whether or not it is done.
 - A forced stop or a crash can skip it. So keep what is not done in a [folder](#folders) or in files of the user, tell the user or the log when the work did not finish in time, and finish it at the next start.
 - A rejection is logged, and the root calls nothing of the instance afterwards.
@@ -342,8 +351,8 @@ It reads the working tree, not a published package, and runs it under the rules 
 - Every request and message has the same test user, without sign-in. It is also the user of every message that an app sends.
 - A folder is a real one, in `~/.cf-infra-local/<package>/<interface>`. It is kept between runs.
 - On Windows, it warns once about each program that runs because of an app that asks for [child processes](#child-processes) and that no app names, with its full path, also when another program started it. It ends none, and does not wait for the ones that are working when it closes. All apps run in one process, so it compares with the lists of all of them. Elsewhere it cannot watch, and says so at the start. It only watches if one of the apps asks: an app that does not ask can start programs here, but not on the real root.
-- Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, and have no limit of their own, so an error with a `reason` is `'full'` when the disk is full, or `'unavailable'` when the files cannot be read or written for another reason. Its cause goes to the console.
-- An app can fetch a file that any app of the same local root offers. A local root that runs separately cannot reach it, so there the offer is `'gone'`. The cause of an error with the reason `'full'`, and of an unexpected one, goes to the console.
+- Files of the user are kept for the test user, in `~/.cf-infra-local/.user-files/`, also between runs. Another `--user` has other files. They are always allowed, and have no limit of their own, so the reason `'full'` means that the disk is full. The cause of an error with that reason, and of an unexpected one, goes to the console.
+- Shared files are in `~/.cf-infra-local/.shared-files/`, one folder per channel and interface name, for the apps of the same local root and for every `--user`. Stop it and start it with another `--user` to try the files of somebody else. Two local roots that run at the same time must not have the same data folder.
 - To run several projects together, on their channels, give their folders. The first one that subscribes to a hub gets it, and a project that is refused by its channel still answers its own pages.
 - A program that is not an app sends a message with `POST /.cf-infra/channels/<channel>`, and gets the answer. Text arrives as text for a `Content-Type` of `text/*`, JSON or with a `charset`, and as bytes otherwise. The header `cf-infra-delivery` is `answered`, `nobody` (404) when nobody is subscribed, or `no-answer` (502) when no subscriber answered. Requests to that path never reach an app.
 - The logger writes to the console, after the name of the package.
@@ -356,8 +365,8 @@ It reads the working tree, not a published package, and runs it under the rules 
 | `<folder> ...` | The projects to run. The current folder by default |
 | `--port <n>` | `8787` by default. `0` chooses a free one |
 | `--user <id>`, `--email <address>` | The test user, `local-user` and `local-user@localhost` by default |
-| `--data <folder>` | Where the folders and the files of the users are |
-| `--clear` | Empties the folders of these projects, and removes the files of every user of them, first |
+| `--data <folder>` | Where the folders, the files of the users and the shared files are |
+| `--clear` | Empties the folders of these projects, and removes the files of every user of them and their shared files, first. Other apps on the channel lose those too |
 | `--fresh` | A new instance for every request and message, so that state kept in fields shows up. An app with folders or child processes still has one |
 | `--grace <ms>` | How long an instance has for `beforeStop`, and how long `close()` waits at most. `10000` by default |
 
@@ -389,7 +398,7 @@ The registries and workspace settings are fixed. If a command-line option, envir
 | In the project | Managed |
 |---|---|
 | `config/*.ts` | The interfaces. They must not be edited. |
-| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
+| `package.json` | `type`, `engines` and `packageManager` are inherited from this package. `exports` is generated from the class in `src/` that implements `Bootstrap`, `GroupChannel` or `HubChannel`, always as `./bootstrap`; the root finds the interfaces that extend `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `SharedUserFiles` or `ChildProcesses` itself. `cfInfra.contract` is the version of this package; the rest of `cfInfra` is the author's. `src` and `config` are always in `files`; add anything else the package needs. `publishConfig.access` is inherited too, and registries in `publishConfig` are removed. |
 | `pnpm-workspace.yaml` | Every setting in this repository's file. `registry`, `registries` and `namedRegistries` are removed. |
 | `.npmrc` | Every setting in this repository's file. All other registries are removed. It must never contain a token. |
 
@@ -400,12 +409,13 @@ pnpm fails with an explanation if the project:
 - has such a class whose constructor breaks the rules above, or that extends another class without a constructor of its own
 - exports anything else from the file of that class
 - has such a class on a channel whose name is not a fixed text
-- has an interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses` and is not exported with `export interface`, has members of its own, extends anything else, or has the name of another such interface or of one in `config/`
+- has an interface that extends `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `SharedUserFiles` or `ChildProcesses` and is not exported with `export interface`, has members of its own, extends anything else, or has the name of another such interface or of one in `config/`
 - has an interface that extends `StateProducer` and does not name its channel with a fixed text
-- has an interface that extends `FileShare`, and none that extends `Folder`
+- has an interface that extends `SharedUserFiles`, while its class is on no channel
+- calls `fetch` or `save` of a private field whose type is an interface that extends `UserFiles` or `SharedUserFiles`, such as `this.#album.save`, and has no interface that extends `Folder`. Other calls are only refused when they happen
 - has two interfaces that extend `ChildProcesses`, or one with a text that cannot be read, a package that is not in `dependencies`, or a folder that no interface of the app declares
 - has two interfaces that extend `StateConsumer`, or has one while its class is on no channel
-- has a class that implements `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
+- has a class that implements `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `SharedUserFiles` or `ChildProcesses`, or an interface that extends one of them. Tests (`*.test.ts`) may have one, as a stand-in
 - has `cloudflare:` imports in `src/`, JSX, or TypeScript that Node.js cannot strip, such as `enum`
 - does not declare a valid `pathUrl` in `cfInfra`, or still has the `state` of older versions there. The path may have no user name, password, query or fragment, and must be written as it appears in an address, such as `/a%20b/`
 - leaves a file in `src/` or `config/` out of the published package, with `files` or with a `.gitignore` or `.npmignore` in those folders. Tests (`*.test.ts`) may be left out
@@ -423,7 +433,7 @@ GitHub's documentation says instead that new packages start out private, so look
 
 ## For the root
 
-An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` and `ChildProcesses`. An app may have its own classes that implement those, except these six, for example to wrap the logger, but the root never sees them.
+An app only implements `Bootstrap`, or `GroupChannel` or `HubChannel`, which extend it. The root implements all other interfaces, including `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `SharedUserFiles` and `ChildProcesses`. An app may have its own classes that implement those, except these six, for example to wrap the logger, but the root never sees them.
 
 The root creates the app. Its types are gone when the code runs, so `wiring` reads the published source, without running it:
 
@@ -436,7 +446,7 @@ wiring('/path/to/lobby');
 //   producers: [{ name: 'Notes', file: 'src/notes.ts', channel: 'notes' }],
 //   folders: [],
 //   userFiles: [],
-//   fileShares: [],
+//   sharedUserFiles: [],
 // }
 
 wiring('/path/to/notebook');
@@ -447,7 +457,7 @@ wiring('/path/to/notebook');
 //   consumer: { name: 'Incoming', file: 'src/incoming.ts' },
 //   folders: [{ name: 'Data', file: 'src/data.ts' }],
 //   userFiles: [{ name: 'Journal', file: 'src/journal.ts' }],
-//   fileShares: [],
+//   sharedUserFiles: [],
 // }
 
 wiring('/path/to/builder').childProcesses;
@@ -461,7 +471,7 @@ wiring('/path/to/builder').childProcesses;
 // }
 ```
 
-`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `producers`, `consumer`, `folders`, `userFiles`, `fileShares` and `childProcesses`. `channel` is absent for an app that is on no channel: `kind` is `'group'` for a `GroupChannel` and `'hub'` for a `HubChannel`. `consumer` is absent for an app that has none, and `childProcesses` for one that may not start any program. Use `wiring` after `check`; it throws an error if the app has problems.
+`takes` lists what to pass to the constructor: `Mount`, or the names of the interfaces in `producers`, `consumer`, `folders`, `userFiles`, `sharedUserFiles` and `childProcesses`. `channel` is absent for an app that is on no channel: `kind` is `'group'` for a `GroupChannel` and `'hub'` for a `HubChannel`. `consumer` is absent for an app that has none, and `childProcesses` for one that may not start any program. Use `wiring` after `check`; it throws an error if the app has problems.
 
 If there are `childProcesses`, the app may start those programs, and no app without them may start any. A root that restricts its apps:
 
@@ -503,37 +513,36 @@ For each interface in `folders`, the root creates an object with the `path` of a
 
 - uses the same folder for the same package and the same name after a restart and for the next version in the same place, and gives no other app access to it
 - makes sure that at most one instance uses the same folder at a time, also while it deploys a new version and while `beforeStop` of the old instance runs. It lets requests that are being answered finish first, but not without a limit
-- never reads, writes, checks, moves or backs up what is in a folder, and does not delete it when the app is updated or removed. The one exception is a file that the app itself offers or fetches with a `FileShare`
+- never reads, writes, checks, moves or backs up what is in a folder, and does not delete it when the app is updated or removed. The one exception is a file that the app itself copies with `fetch` or `save`
 - decides where the folders are in the place where the app runs
 
 For each interface in `userFiles`, the root creates an object that implements `UserFiles` and passes it to the constructor. It does not limit the number of instances. The root:
 
 - keeps the files for the user who is signed in where the app runs, as `produce` sends as, never for the sender of a message. It gives the same package and the same name the same files in every place where that user runs it, and gives no other app or user access to them
 - throws an error for a `context` that it did not make itself
-- keeps and returns text exactly as it was written, and refuses with an error, without a `reason`, text that is not a string, is not well-formed Unicode or has more than 10 000 000 bytes as UTF-8, and a name that is not one of the contract's: at most 32 characters, matching `^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+)?$`
-- only gives back the app's own names, never an identifier of its own
-- makes each write whole or not there at all, and lets the last complete write of a name win, also between places
-- makes a write or remove visible in every place before it resolves, so that a later `read` or `list` anywhere returns its result or a newer one
-- throws an error with `reason: 'not-allowed'` while the user has not allowed it to keep their files, or that permission has ended, with `reason: 'full'` for a write that would add files or text over a limit that it has for the user, and with `reason: 'unavailable'` for anything else that keeps it from reading or writing them. It tells the app nothing more, and still creates the app and answers its other members
+- keeps and returns every file exactly as it was, of any size, and gives `read` and `fetch` the same files, whether they came from `write` or `save`
+- refuses with an error, without a `reason`, text that is not a string, is not well-formed Unicode or has more than 10 000 000 bytes as UTF-8, a `read` of a file that is not UTF-8, a `maxBytes` that is not a whole number of zero or more, and a path that is not one of the contract's: parts joined by `/`, each of at most 32 characters and matching `^[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+)?$`. A path can be a file and also the start of other paths
+- refuses with an error, without a `reason`, a `target` or `source` that is not a full path inside a folder of the app, also if it leads outside through a link. So it refuses every one of an app without `folders`
+- only gives back the app's own paths, never an identifier of its own
+- makes each `write`, `save` and `fetch` whole or not there at all, leaves nothing behind after an error, and lets the last complete write of a path win, also between places. If the `source` changes during a `save`, it throws an error with `reason: 'unavailable'`
+- copies at most `maxBytes` for a `fetch`, and throws an error with `reason: 'too-large'` for a larger file, and for a `read` of more than 10 000 000 bytes. It has no time limit for a copy that goes on
+- makes a change visible in every place before it resolves, so that a later member anywhere sees its result or a newer one
+- throws an error with `reason: 'not-allowed'` while the user has not allowed it to keep their files, or that permission has ended, with `reason: 'full'` for a `write` or `save` over a limit that it has for the user, or a `fetch` without space for the copy, and with `reason: 'unavailable'` for anything else that keeps it from reading or writing them. That can be true for one file, and `list` still has it. It tells the app nothing more, and still creates the app and answers its other members
 - decides how and where it keeps the files
 
-For each interface in `fileShares`, the root creates an object that implements `FileShare` and passes it to the constructor. An app that has one always has `folders` too, so it has one instance. The root:
+For each interface in `sharedUserFiles`, the root creates an object that implements `SharedUserFiles` and passes it to the constructor. An app that has one always has a `channel`. Everything above about `userFiles` is true here too, except whose files they are and which write wins. The root:
 
-- returns a text for each offer that cannot be guessed and tells an app nothing, and lets every app that has it fetch the file, any number of times, until the offer ends
-- ends an offer when the app that made it withdraws it, or when the instance that made it has stopped, after `beforeStop`, and ends the copies that are not done with `reason: 'gone'`. It ignores a `withdraw` for any other text
-- refuses with an error, without a `reason`, a path that is not a full path inside a folder of the app, also if it leads outside through a link, a `maxBytes` that is not a whole number of zero or more, and a `context` that it did not make itself. It checks the path of an offer again for each copy
-- copies the file as it is at that moment, puts it at the path only when all of it is there, replacing a file that was there, and leaves nothing behind after an error. If the offered file changes during the copy, it throws an error with `reason: 'unavailable'`
-- copies at most `maxBytes`, whatever the other place says about the size, and has no other limit on the size, nor on the time of a copy that goes on
-- makes the copy work between two apps in the same place, also when that place has no connection to others, and lets no app notice the difference
-- throws an error with `reason: 'gone'`, `'too-large'`, `'full'` or `'unavailable'`, as described under [Files for other apps](#files-for-other-apps), and tells the app nothing more about the other one
-- keeps no copy of an offered file
+- gives the same files to every app with the same `channel.name` and the same interface name, whatever package it is of, for every user and in every place, also if the channel refused it as a subscriber. It gives them to no other app. `check` sees one package, so it cannot tell which other apps have them
+- gives a file another `revision` with every `write` and `save`, one that it never had before, also after it was removed. It returns that one from them, and the current one from `read`, `fetch` and `list`
+- compares the `revision` that it gets with the current one, and makes the change, as one step for all places. If they differ, if there is a file and it got none, or if there is no file and it got one, it throws an error with `reason: 'changed'` and changes nothing
+- gives `list` the user who is signed in where the app ran that saved the file last in `savedBy`, which it verified, and when that was in `savedAt`. It never takes either from the app
 
 If an instance has a `beforeStop` method, the root calls it before every planned stop of that instance: a restart, a replacement, also by a new version, and any other stop that the root chose. An app without one is stopped as before. The root:
 
 - calls it at most once for an instance, and nothing of the instance afterwards. A forced stop or a crash may skip it
 - sends no new requests or messages to the instance from the moment that it calls it, and lets the ones being handled finish, also at the same time
 - passes a `StopContext` that it made itself, with the user who is signed in where the app runs in `identity`, a logger, the grace period in milliseconds in `gracePeriod`, and a `signal` that it aborts when that period is over. The grace period is bounded, and the same for every instance
-- accepts that context in `UserFiles`, `FileShare`, `produce` and `consume` until `beforeStop` settles or the grace period is over, and refuses it with an error afterwards. `consume` returns `undefined` for it, and `produce` sends as that user
+- accepts that context in `UserFiles`, `SharedUserFiles`, `produce` and `consume` until `beforeStop` settles or the grace period is over, and refuses it with an error afterwards. `consume` returns `undefined` for it, and `produce` sends as that user
 - may stop the instance once the grace period is over, whether or not `beforeStop` has settled, and logs a rejection
 
 The root also decides how apps are deployed, together or separately, within these limits:

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { ChannelNameReader } from './channel-name-reader.ts';
+import type { CopyReader } from './copy-reader.ts';
 import type { HeritageReader } from './heritage-reader.ts';
 import type { ImplementingClass } from './implementing-class.ts';
 import type { ImportReader } from './import-reader.ts';
@@ -19,6 +20,7 @@ export class RootInterfaceReader {
   readonly #heritage: HeritageReader;
   readonly #channelNames: ChannelNameReader;
   readonly #programs: ProgramReader;
+  readonly #copies: CopyReader;
   readonly #channelInterface: string;
   readonly #childProcessesInterface: string;
   readonly #parents: string[];
@@ -31,6 +33,7 @@ export class RootInterfaceReader {
     heritage: HeritageReader,
     channelNames: ChannelNameReader,
     programs: ProgramReader,
+    copies: CopyReader,
     channelInterface: string,
     childProcessesInterface: string,
     parents: string[],
@@ -41,6 +44,7 @@ export class RootInterfaceReader {
     this.#heritage = heritage;
     this.#channelNames = channelNames;
     this.#programs = programs;
+    this.#copies = copies;
     this.#channelInterface = channelInterface;
     this.#childProcessesInterface = childProcessesInterface;
     this.#parents = parents;
@@ -77,7 +81,7 @@ export class RootInterfaceReader {
       }
       interfaces.push({ name, file, parent, channel, programs });
     }
-    return { problems, interfaces, classes: this.#classes(code, file, imported) };
+    return { problems, interfaces, classes: this.#classes(code, file, imported), copies: this.#copies.read(code, file, imported) };
   }
 
   /** Returns which interface of the contract a type is, if an app can extend it. */

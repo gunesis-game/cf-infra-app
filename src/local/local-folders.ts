@@ -5,11 +5,13 @@ import { join } from 'node:path';
 /**
  * The folders of the apps, under one data folder: one per package and interface name, kept between runs. The files of
  * the users are in a folder of their own there, whose name no package can have, with one folder per user below it. So are
- * the files that apps are fetching, with one folder per package.
+ * the files that belong to everyone on a channel, with one folder per channel and interface name, and the files that apps
+ * are copying, with one folder per package.
  */
 export class LocalFolders {
   readonly #dataDir: string;
   readonly #usersDir = '.user-files';
+  readonly #sharedDir = '.shared-files';
   readonly #incomingDir = '.incoming';
 
   constructor(dataDir: string) {
@@ -28,6 +30,11 @@ export class LocalFolders {
     return join(this.#package(this.#user(user), packageName), name);
   }
 
+  /** The full path of the folder for the shared files of a channel, which may not exist yet. */
+  sharedFiles(channel: string, name: string): string {
+    return join(this.#dataDir, this.#sharedDir, this.#hash(JSON.stringify([channel, name])));
+  }
+
   /**
    * The full path of an empty folder for files that are not complete yet. What was in it is left from a sudden stop,
    * because at most one instance of an app with folders runs at a time.
@@ -39,6 +46,11 @@ export class LocalFolders {
     return path;
   }
 
+  /** Removes the files of everyone on a channel, for every app that has them. */
+  clearShared(channel: string, name: string): void {
+    rmSync(this.sharedFiles(channel, name), { recursive: true, force: true });
+  }
+
   /** Also removes the files of every user of the package. */
   clear(packageName: string): void {
     rmSync(this.#package(this.#dataDir, packageName), { recursive: true, force: true });
@@ -47,9 +59,13 @@ export class LocalFolders {
     for (const user of readdirSync(users)) rmSync(this.#package(join(users, user), packageName), { recursive: true, force: true });
   }
 
-  /** A hash, because a user ID can have any characters, and a folder name on Windows ignores case. */
   #user(user: string): string {
-    return join(this.#dataDir, this.#usersDir, createHash('sha256').update(user).digest('hex'));
+    return join(this.#dataDir, this.#usersDir, this.#hash(user));
+  }
+
+  /** For a user ID or the name of a channel, which can have any characters. A folder name on Windows also ignores case. */
+  #hash(text: string): string {
+    return createHash('sha256').update(text).digest('hex');
   }
 
   /** A scoped name, such as "@scope/name", becomes two folders. */

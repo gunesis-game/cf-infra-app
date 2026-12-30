@@ -76,7 +76,7 @@ for (const [name, list, expected, entry, manifest] of [
   ['an interface that is not a folder', "<'folder:Programs/a.exe'>", /needs an interface Programs that extends Folder/],
   ['two interfaces', `${one} {}\nexport interface More extends ChildProcesses${one}`, /More extends ChildProcesses, and so does Programs in \.\/src\/programs\.ts; a package can only have one/],
   ['an interface that the constructor does not take', one, /App must take Programs in its constructor/, app('builds: Builds')],
-  ['a constructor that takes it directly', one, /cannot take "a: ChildProcesses<'package:tool\/a\.exe'>".*UserFiles, FileShare or ChildProcesses/, app(`builds: Builds, programs: Programs, a: ChildProcesses${one}`)],
+  ['a constructor that takes it directly', one, /cannot take "a: ChildProcesses<'package:tool\/a\.exe'>".*UserFiles, SharedUserFiles or ChildProcesses/, app(`builds: Builds, programs: Programs, a: ChildProcesses${one}`)],
   ['a class that implements it', `${one} {}\nclass Own implements ChildProcesses${one}`, /Own cannot implement ChildProcesses, because the root does/],
 ] as [string, string, RegExp, string?, object?][]) {
   test(`rejects ${name}`, async (t) => {
